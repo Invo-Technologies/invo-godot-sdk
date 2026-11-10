@@ -8,3 +8,7 @@
 *.png binary
 /icon.png.import export-ignore
 /docs export-ignore
+# The store asks for nothing at the ZIP root: the license ships inside the addon folder.
+/LICENSE export-ignore
+/CHANGELOG.md export-ignore
+/README.md export-ignore
