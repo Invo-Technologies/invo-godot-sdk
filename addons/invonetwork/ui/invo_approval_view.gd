@@ -167,6 +167,10 @@ func _settle(run: int, transaction_id: String, flow: String) -> void:
 		var ref: String = "" if res.error.request_id.is_empty() else " (Ref %s)" % res.error.request_id
 		if InvoPlayerCopy.is_network_error(res.error):
 			failed.emit("No connection. If you already approved on your phone, check your history before trying again.")
+		elif res.error.is_passkey_scope_game():
+			# Nothing moved. Starting the approval again lets the page set up a
+			# passkey for this app.
+			failed.emit(InvoPlayerCopy.PASSKEY_SCOPE_GAME_COPY + " Start the approval again to continue.")
 		else:
 			failed.emit("We could not confirm the approval. Check your history before trying again." + ref)
 		return

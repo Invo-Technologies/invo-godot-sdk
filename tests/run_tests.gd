@@ -38,6 +38,7 @@ func _run_all() -> void:
 	_test_request_id_generation()
 	_test_key_environment()
 	_test_dock_checks()
+	_test_passkey_first_send()
 	print("\n[tests] %d passed, %d failed" % [_passed, _failed])
 	quit(0 if _failed == 0 else 1)
 
@@ -414,3 +415,42 @@ func _test_dock_checks() -> void:
 	_check(invo.configured_game_id("production") == "99", "production uses its own Game ID")
 	ProjectSettings.set_setting("invonetwork/config/production_game_id", "")
 	ProjectSettings.set_setting("invonetwork/config/game_id", "")
+
+
+func _test_passkey_first_send() -> void:
+	var scope: InvoError = InvoError.from_response(403, {"status": "error",
+			"error": "passkey_scope_game", "error_code": "PASSKEY_SCOPE_GAME",
+			"code": "PASSKEY_SCOPE_GAME",
+			"message": "This passkey was set up in another app and can approve only that app's transactions. Set up a passkey here to approve this one."})
+	_check(scope.is_passkey_scope_game() and not scope.is_passkey_required(),
+			"403 PASSKEY_SCOPE_GAME classified")
+	_check(scope.message.begins_with("This passkey was set up in another app"),
+			"PASSKEY_SCOPE_GAME keeps the human message, not the bare token")
+	var only_ec: InvoError = InvoError.from_response(403, {"error_code": "PASSKEY_SCOPE_GAME"})
+	_check(only_ec.is_passkey_scope_game(), "PASSKEY_SCOPE_GAME read from error_code")
+	var req: InvoError = InvoError.from_response(409, {"error": "passkey_required",
+			"error_code": "PASSKEY_REQUIRED", "code": "PASSKEY_REQUIRED",
+			"message": "A passkey is required to approve this transfer. Set up a passkey, then try again."})
+	_check(req.is_passkey_required() and req.message.begins_with("A passkey is required"),
+			"409 PASSKEY_REQUIRED classified with its message")
+	_check(InvoPlayerCopy.send(req) == InvoPlayerCopy.PASSKEY_REQUIRED_COPY
+			and InvoPlayerCopy.send(scope) == InvoPlayerCopy.PASSKEY_SCOPE_GAME_COPY,
+			"player copy for passkey refusals")
+	var other: InvoError = InvoError.from_response(409, {"error": "Already in progress", "code": "X"})
+	_check(other.message == "Already in progress" and not other.is_passkey_required(),
+			"other 409s unchanged")
+	var enrol: Dictionary = InvoMap.to_initiate_result({"transaction_id": "t",
+			"status": "success", "passkey_enrolment_required": true})
+	_check(enrol["passkey_enrolment_required"] == true, "passkey_enrolment_required mapped")
+	var old: Dictionary = InvoMap.to_initiate_result({"transaction_id": "t", "status": "success"})
+	_check(old["passkey_enrolment_required"] == false, "passkey_enrolment_required defaults false")
+	_check(InvoReturnScheme.scheme_for(" 5877 ") == "invo-sdk-5877"
+			and InvoReturnScheme.scheme_for("") == ""
+			and InvoReturnScheme.scheme_for("a b") == "", "return scheme from game id")
+	var xml: String = InvoReturnScheme.android_intent_filters(PackedStringArray(["invo-sdk-1"]))
+	_check(xml.contains("android:scheme=\"invo-sdk-1\"") and xml.contains("BROWSABLE"),
+			"android intent filter for the return scheme")
+	var plist: String = InvoReturnScheme.ios_plist_content(PackedStringArray(["invo-sdk-1", "invo-sdk-2"]))
+	_check(plist.begins_with("<key>CFBundleURLTypes</key>") and plist.contains("<string>invo-sdk-2</string>"),
+			"ios plist url types for the return schemes")
+	_check(InvoReturnScheme.ios_plist_content(PackedStringArray()) == "", "no plist content without ids")

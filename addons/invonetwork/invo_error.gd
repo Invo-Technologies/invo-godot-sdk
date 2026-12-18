@@ -75,7 +75,18 @@ static func from_response(p_status: int, p_body: Variant, p_request_id: String =
 		msg = p_body
 	if c == "KEY_FOR_OTHER_ENVIRONMENT":
 		msg = KEY_FOR_OTHER_ENVIRONMENT_MESSAGE
+	# These bodies carry a bare token in `error` and the sentence for the player
+	# in `message`: keep the sentence.
+	if c in PREFER_MESSAGE_CODES and p_body is Dictionary \
+			and (p_body as Dictionary).get("message") is String \
+			and not str((p_body as Dictionary)["message"]).strip_edges().is_empty():
+		msg = (p_body as Dictionary)["message"]
 	return make(msg, c, p_status, p_body, p_request_id)
+
+
+## Codes whose `message` field is the player-facing sentence (their `error`
+## field is a bare token).
+const PREFER_MESSAGE_CODES: Array[String] = ["PASSKEY_REQUIRED", "PASSKEY_SCOPE_GAME"]
 
 
 ## Shown when a sandbox key reaches production or the other way round (HTTP 401).
@@ -201,6 +212,26 @@ func is_enrollment_code_invalid() -> bool:
 ## Show the pause message with retry_after_at(); do not retry-loop.
 func is_passkey_recovery_cooldown() -> bool:
 	return code == "PASSKEY_RECOVERY_COOLDOWN"
+
+
+## 409 PASSKEY_REQUIRED at initiate: the sender has no passkey and this app
+## cannot enrol one during the approval (it is not on the SDK, or it asks for an
+## emailed code before a player's first passkey). Nothing was held. Have the
+## player set up a passkey, then initiate again. On an app that uses the SDK
+## this is not the first-send path: initiate succeeds with
+## passkey_enrolment_required true and the hosted approval page enrols the
+## player. Also answered by the retired claim-code routes.
+func is_passkey_required() -> bool:
+	return code == "PASSKEY_REQUIRED"
+
+
+## 403 PASSKEY_SCOPE_GAME at approve, confirm-receipt or device link: the
+## passkey was set up in another app and approves only that app's
+## transactions. Nothing moved. Show `message`, then start the hosted approval
+## (begin_device_approval) for the same transaction; the page sets up a
+## passkey for this app and approves.
+func is_passkey_scope_game() -> bool:
+	return code == "PASSKEY_SCOPE_GAME"
 
 
 ## ISO timestamp when a PASSKEY_RECOVERY_COOLDOWN lifts ("" when absent).
