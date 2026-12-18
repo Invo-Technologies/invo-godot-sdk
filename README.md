@@ -77,6 +77,43 @@ wallet.open("Store")            # or "Send", "Transfer", "Collect", "Phone"; F8 
 
 `light_theme = true` switches palettes; `InvoUiTheme.build(your_palette)` re-skins it. `invo_wallet_overlay.tscn` is the same window for adding as an autoload. With no credentials configured, debug builds use an **offline mock** so every flow works immediately, and in the sandbox a SANDBOX mark and a test sign-in form appear (never in release builds).
 
+## Phone approvals and the return to your game
+
+Every send, transfer and collect is approved with the player's passkey on INVO's approval page. On
+desktop and consoles the wallet shows it as a QR code. On phones it opens in the system browser, and when
+the player is done the page returns to `invo-sdk-<game_id>://done` (your own Game ID). That address
+carries nothing: it only brings your game back to the front, and the wallet's poll reads the result.
+
+**Your export must claim that scheme**, or the browser stops on an error page. The plugin does this for
+you for every Game ID set in Project Settings:
+
+- **Android**: enable **Use Gradle Build** in the Android export preset. The plugin then adds the intent
+  filter to the main activity, and the export warns if Gradle build is off. With a manifest of your own,
+  add this inside the main `<activity>`:
+
+  ```xml
+  <intent-filter>
+      <action android:name="android.intent.action.VIEW" />
+      <category android:name="android.intent.category.DEFAULT" />
+      <category android:name="android.intent.category.BROWSABLE" />
+      <data android:scheme="invo-sdk-YOUR_GAME_ID" />
+  </intent-filter>
+  ```
+- **iOS**: the plugin adds a `CFBundleURLTypes` entry with the scheme to Info.plist. If your preset's
+  additional plist content already defines `CFBundleURLTypes`, add `invo-sdk-YOUR_GAME_ID` to that entry's
+  `CFBundleURLSchemes` instead, since a plist cannot hold the key twice.
+
+**A player with no passkey yet** does not need a separate step. Initiate succeeds with
+`passkey_enrolment_required: true` on the result, and the approval page sets up a passkey and approves
+in the same visit. Two refusals to know:
+
+- 409 `PASSKEY_REQUIRED` (`err.is_passkey_required()`): only for an app that is not on the INVO SDK, or
+  one that asks for an emailed code before a player's first passkey. Nothing was held. The player sets up
+  a passkey, then you initiate again.
+- 403 `PASSKEY_SCOPE_GAME` (`err.is_passkey_scope_game()`): a first passkey that only another app
+  confirmed approves that app's transactions only. Nothing moved. Start the approval for the same
+  transaction again; the page sets up a passkey for your game.
+
 ## Production integration
 
 In production the game holds only a player token. Phone approvals (begin, poll, settle), balance, destinations and the Collect list use that token directly. Everything that needs the game secret (the store list, item purchases, starting a send or transfer, phone changes) goes through **your game server**, exactly like the Unity SDK:

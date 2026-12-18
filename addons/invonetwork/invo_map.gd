@@ -35,6 +35,11 @@ static func to_initiate_result(raw: Dictionary) -> Dictionary:
 		"status": _sf(raw, "status"),
 		"verification_method": method,
 		"guardian_approval": raw.get("guardian_approval") if has_guardian else null,
+		# true: the sender has no passkey this app can approve with, so the
+		# hosted approval page sets one up and approves in the same visit.
+		# Nothing extra to call: begin_device_approval as usual. false when
+		# absent (older servers).
+		"passkey_enrolment_required": raw.get("passkey_enrolment_required") == true,
 		"raw": raw,
 	}
 

@@ -2,6 +2,24 @@
 
 All notable changes to the INVO Godot SDK. Versioning follows [SemVer](https://semver.org/); the API surface tracks the INVO backend and mirrors the [web (npm)](https://www.npmjs.com/package/@invonetwork/web-sdk) and [Python (PyPI)](https://pypi.org/project/invonetwork/) SDKs (currently v2.4.1 parity).
 
+## [0.6.0] - 2026-12-18
+
+A player's first send or transfer now works on phones, and two passkey refusals read correctly.
+
+### Added
+- **The hosted approval's return address is registered in Android and iOS exports.** On phones the
+  approval page opens in the system browser and, when the player is done, returns to
+  `invo-sdk-<game_id>://done`. A new export plugin (`InvoReturnScheme`) adds that scheme for every
+  configured Game ID: an intent filter on Android (needs Gradle build; the export warns otherwise) and a
+  `CFBundleURLTypes` entry on iOS. Before this, the browser stopped on an error page after approving.
+- `passkey_enrolment_required` on the initiate result (false when absent). `true` means the sender has no
+  passkey yet and the hosted approval page sets one up before approving. Nothing extra to call.
+- `InvoError.is_passkey_scope_game()`: 403 `PASSKEY_SCOPE_GAME`, a passkey set up in another app that can
+  approve only that app's transactions. Start the hosted approval for the same transaction again.
+- `InvoError.is_passkey_required()`: 409 `PASSKEY_REQUIRED`, now only for an app that is not on the SDK or
+  that asks for an emailed code before a player's first passkey.
+- Both codes keep the server's sentence in `InvoError.message`, and the wallet shows it.
+
 ## [0.5.0] — 2026-10-28
 
 The wallet window and editor dock now match the Unity SDK.

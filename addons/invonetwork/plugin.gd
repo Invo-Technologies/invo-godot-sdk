@@ -8,6 +8,7 @@ const DOCK_SCENE: String = "res://addons/invonetwork/dock/invo_dock.tscn"
 
 var _dock: Control
 var _export_guard: InvoExportGuard
+var _return_scheme: InvoReturnScheme
 
 
 func _enter_tree() -> void:
@@ -27,6 +28,8 @@ func _enter_tree() -> void:
 	add_autoload_singleton(AUTOLOAD_NAME, "res://addons/invonetwork/invo.gd")
 	_export_guard = InvoExportGuard.new()
 	add_export_plugin(_export_guard)
+	_return_scheme = InvoReturnScheme.new()
+	add_export_plugin(_return_scheme)
 	_dock = (load(DOCK_SCENE) as PackedScene).instantiate()
 	add_control_to_dock(EditorPlugin.DOCK_SLOT_RIGHT_BL, _dock)
 
@@ -35,6 +38,9 @@ func _exit_tree() -> void:
 	if _export_guard != null:
 		remove_export_plugin(_export_guard)
 		_export_guard = null
+	if _return_scheme != null:
+		remove_export_plugin(_return_scheme)
+		_return_scheme = null
 	if _dock != null:
 		remove_control_from_docks(_dock)
 		_dock.queue_free()

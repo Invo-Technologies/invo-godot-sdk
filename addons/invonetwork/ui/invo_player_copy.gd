@@ -23,6 +23,13 @@ static func _plural(n: int) -> String:
 	return "%d second%s" % [n, "" if n == 1 else "s"]
 
 
+## 409 PASSKEY_REQUIRED: only an app that cannot enrol during the approval gets it.
+const PASSKEY_REQUIRED_COPY: String = "Set up an Invo passkey first, then try again. Nothing was sent."
+## 403 PASSKEY_SCOPE_GAME: the server's own sentence.
+const PASSKEY_SCOPE_GAME_COPY: String = "This passkey was set up in another app and can approve only " + \
+		"that app's transactions. Set up a passkey here to approve this one."
+
+
 static func send(e: InvoError) -> String:
 	if e == null:
 		return "Something went wrong. Please try again."
@@ -37,6 +44,10 @@ static func send(e: InvoError) -> String:
 		return "That request was already processed. Nothing was charged twice."
 	if e.code == "TENANT_NOT_MIGRATED":
 		return "Phone approval is not enabled for this game yet. Contact Invo to enable it."
+	if e.is_passkey_required():
+		return PASSKEY_REQUIRED_COPY
+	if e.is_passkey_scope_game():
+		return PASSKEY_SCOPE_GAME_COPY
 	match e.status:
 		400:
 			return "Some details were not accepted. Check the phone numbers and amount."
@@ -67,6 +78,10 @@ static func transfer(e: InvoError, fallback: String = "That transfer could not b
 		message = "That number is shared with another Invo account and has to be approved with a one-time code first."
 	elif e.code == "TENANT_NOT_MIGRATED":
 		message = "Phone approval is not enabled for this game yet. Contact Invo to enable it."
+	elif e.is_passkey_required():
+		message = PASSKEY_REQUIRED_COPY
+	elif e.is_passkey_scope_game():
+		message = PASSKEY_SCOPE_GAME_COPY
 	elif e.status == 403:
 		message = "Invo declined this transfer for this account."
 	elif e.is_duplicate_request():
