@@ -213,7 +213,8 @@ func set_active_player(email: String, phone: String = "", display_name: String =
 	var changed: bool = player_email.to_lower() != before
 	_player_came_first = not _token_came_first
 	_token_came_first = false
-	_token_is_old = changed and _player_came_first and not _mock_enabled
+	if changed:
+		_token_is_old = _player_came_first and not _mock_enabled
 	if not changed:
 		return
 	if not before.is_empty() and _client != null:
