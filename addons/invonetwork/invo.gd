@@ -61,7 +61,9 @@ var player_phone: String = ""
 var player_name: String = ""
 
 var _logins: int = 0 # how often a player token was set
-var _login_before_player: bool = false # a token was set, and set_active_player() not called since
+# A sign-in is two calls, set_player_token() and set_active_player(), in either order.
+var _token_came_first: bool = false # and set_active_player() was not called since
+var _player_came_first: bool = false # and set_player_token() was not called since
 var _token_is_old: bool = false # the player changed, and their own token is not set yet
 
 var _http: InvoHttp
@@ -131,7 +133,8 @@ func client() -> InvoPlayerClient:
 func set_player_token(token: String, identity_id: String = "") -> void:
 	_client.set_token(token)
 	_logins += 1
-	_login_before_player = not _token_is_old
+	_token_came_first = not _player_came_first
+	_player_came_first = false
 	_token_is_old = false
 	if _client.has_token():
 		logged_in.emit(identity_id)
@@ -208,9 +211,9 @@ func set_active_player(email: String, phone: String = "", display_name: String =
 	player_phone = phone.strip_edges()
 	player_name = display_name.strip_edges()
 	var changed: bool = player_email.to_lower() != before
-	if changed:
-		_token_is_old = not _login_before_player and not _mock_enabled
-	_login_before_player = false
+	_player_came_first = not _token_came_first
+	_token_came_first = false
+	_token_is_old = changed and _player_came_first and not _mock_enabled
 	if not changed:
 		return
 	if not before.is_empty() and _client != null:

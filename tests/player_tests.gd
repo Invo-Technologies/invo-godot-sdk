@@ -36,6 +36,7 @@ func _ready() -> void:
 func _test_balance(b_signs_in: Callable) -> void:
 	await _until(func() -> bool: return _balance() == "Balance 900 Gems")
 	_slow["balance a"] = 0.4
+	_slow["balance b"] = 0.1
 	Invo.fetch_balance()
 	b_signs_in.call()
 	_check(_balance() == "Balance -" and _wallet.last_balance.is_empty(), "A's balance is gone at once")
@@ -118,6 +119,7 @@ func _test_checkout(b_signs_in: Callable) -> void:
 
 
 func _test_collect(b_signs_in: Callable) -> void:
+	_sign_in("a", false) # once more, as after a restart of the game's server
 	var collect: InvoCollectPanel = _wallet._pages["Collect"]
 	_wallet.show_panel("Collect")
 	await _until(func() -> bool: return _button(collect, "Collect") != null)
