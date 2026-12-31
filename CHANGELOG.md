@@ -2,6 +2,29 @@
 
 All notable changes to the INVO Godot SDK. Versioning follows [SemVer](https://semver.org/); the API surface tracks the INVO backend and mirrors the [web (npm)](https://www.npmjs.com/package/@invonetwork/web-sdk) and [Python (PyPI)](https://pypi.org/project/invonetwork/) SDKs (currently v2.4.1 parity).
 
+## [0.6.3] - 2026-12-31
+
+When a second player signed in on the same device, things of the first could reach the second. Update if more than
+one player can sign in on a device. Nothing was renamed or removed.
+
+### Fixed
+- **The balance of the earlier player was shown to the next.** An answer that was on its way during
+  `Invo.set_active_player()` was broadcast through `balance_updated` as the new player's. `fetch_balance()` now drops
+  it and asks again. The wallet shows "-" until the new balance is known.
+- **A phone change of the earlier player gave the next one their phone number and player token** in the SDK.
+- A call that INVO refused for an ended player token was repeated with the token of the player who had signed in
+  since. It now fails with `SDK_PLAYER_CHANGED`. The same for a pending list that arrives too late.
+- A new token, `login_via_backend()` or `login_sandbox()` of the earlier player that arrives late no longer replaces the
+  next player's token.
+- `open_checkout()` opens no page when another player signed in while it waited.
+- The wallet's pages start again for the next player: the confirm screen and "Purchase Complete", the amount, phone
+  number and transaction in Send and Transfer, the list in Collect, and a running phone approval. A purchase on its way
+  goes on, and its buyer sees the result at the next opening of the item.
+
+### Added
+- Signal `Invo.active_player_changed`. Use it in your own screens: take away everything about the earlier player,
+  also a first tap when your shop asks for two.
+
 ## [0.6.2] - 2026-12-30
 
 A player who left the store before a purchase was answered could pay twice for one item.

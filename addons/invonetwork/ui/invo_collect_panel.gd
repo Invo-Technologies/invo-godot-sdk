@@ -40,6 +40,27 @@ func setup(wallet: InvoWallet) -> void:
 	_approve_page.add_child(_approval)
 	_approve_page.visible = false
 	add_child(_approve_page)
+	Invo.active_player_changed.connect(_on_player_changed)
+	Invo.logged_in.connect(_on_logged_in)
+
+
+# Nothing of the earlier player stays, and a late answer for them draws nothing.
+func _on_player_changed() -> void:
+	_refresh_run += 1
+	_refreshed_at = Time.get_ticks_msec()
+	_approval.stop()
+	_approve_page.visible = false
+	_list_page.visible = true
+	_message.text = ""
+	for c: Node in _list.get_children():
+		c.queue_free()
+	if not Invo._token_is_old:
+		_on_logged_in("")
+
+
+func _on_logged_in(_identity_id: String) -> void:
+	if is_visible_in_tree() and _list_page.visible:
+		refresh()
 
 
 func on_shown() -> void:
@@ -106,8 +127,9 @@ func _collect(item: Dictionary) -> void:
 func _on_failed(message: String) -> void:
 	_approve_page.visible = false
 	_list_page.visible = true
+	var email: String = Invo.player_email
 	await refresh()
-	if not message.is_empty():
+	if not message.is_empty() and email == Invo.player_email:
 		_message.text = message
 
 
@@ -115,5 +137,8 @@ func _on_collected(_result: Dictionary, message: String) -> void:
 	_approve_page.visible = false
 	_list_page.visible = true
 	_wallet.notify_wallet_changed()
+	var email: String = Invo.player_email
 	await refresh()
+	if email != Invo.player_email:
+		return
 	_message.text = message if not message.is_empty() else "Added to your balance."

@@ -18,6 +18,7 @@ var _done_text: Label
 var _request_id: String = ""
 var _requested_phone: String = ""
 var _poll_run: int = 0
+var _run: int = 0 # goes up when another player signs in
 
 
 func setup(wallet: InvoWallet) -> void:
@@ -68,6 +69,20 @@ func setup(wallet: InvoWallet) -> void:
 	_done.add_child(InvoUi.button("Done", "InvoPrimaryButton", func() -> void: _wallet.show_panel("Send")))
 	add_child(_done)
 	_show(_form)
+	Invo.active_player_changed.connect(_on_player_changed)
+
+
+func _on_player_changed() -> void:
+	_run += 1
+	_poll_run += 1
+	_request_id = ""
+	_requested_phone = ""
+	_wait_text.text = ""
+	_wait_status.text = ""
+	_done_text.text = ""
+	_update.disabled = false
+	_show(_form)
+	on_shown()
 
 
 func on_shown() -> void:
@@ -95,8 +110,9 @@ func _on_update() -> void:
 		_error.text = "Changing your number needs the game server."
 		return
 	_update.disabled = true
+	var run: int = _run
 	var res: InvoResult = await server.change_player_phone(Invo.player_email, phone)
-	if not is_instance_valid(self):
+	if not is_instance_valid(self) or run != _run: # another player: not their number
 		return
 	_update.disabled = false
 	if res.ok:
@@ -117,8 +133,9 @@ func _on_update() -> void:
 
 func _request_change() -> void:
 	var server: InvoSandboxServer = Invo.commerce()
+	var run: int = _run
 	var res: InvoResult = await server.create_phone_change_request(Invo.player_email, _requested_phone)
-	if not is_instance_valid(self):
+	if not is_instance_valid(self) or run != _run:
 		return
 	if not res.ok:
 		_show(_form)

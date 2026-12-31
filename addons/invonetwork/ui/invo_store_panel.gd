@@ -12,6 +12,7 @@ var _items: GridContainer
 var _items_page: VBoxContainer
 var _message: Label
 var _confirm: PanelContainer
+var _run: int = 0 # goes up when another player signs in
 var _title: Label # of _confirm
 var _final: Label
 var _loaded: bool = false
@@ -57,7 +58,17 @@ func setup(wallet: InvoWallet) -> void:
 	add_child(InvoUi.note("Paying opens INVO's secure checkout in your browser. " +
 			"Your balance updates when the payment clears."))
 	Invo.balance_updated.connect(_on_balance)
+	Invo.active_player_changed.connect(_on_player_changed)
 	_show_sub("Top up")
+
+
+# The earlier player's sale goes on, and its end is told at their next opening of the item.
+func _on_player_changed() -> void:
+	_run += 1
+	_on_balance({})
+	_message.text = ""
+	if is_instance_valid(_confirm):
+		_confirm.queue_free()
 
 
 func on_shown() -> void:
@@ -160,8 +171,9 @@ func _buy_pack(item: Dictionary) -> void:
 		_message.text = "Sign in before making a purchase."
 		return
 	_message.text = ""
+	var run: int = _run
 	var res: InvoResult = await Invo.open_checkout(Invo.player_email, item["price_usd"])
-	if not is_instance_valid(self):
+	if not is_instance_valid(self) or run != _run:
 		return
 	if not res.ok:
 		_message.text = "Real-money purchases need a server endpoint — see README." \
@@ -207,7 +219,11 @@ func _confirm_item(item: Dictionary, note: String = "", hops: int = 0) -> void:
 	var sale: InvoPendingSale = _find_sale(item)
 	if sale != null and sale.unreadable:
 		push_warning("[Invo] Can't read the open sale in %s." % sale.path())
-		if not await _rebuild(sale):
+		var run: int = _run
+		var rebuilt: bool = await _rebuild(sale)
+		if run != _run:
+			return
+		if not rebuilt:
 			_message.text = InvoPlayerCopy.PURCHASE_NOT_READABLE
 			return
 		_message.text = ""
@@ -284,15 +300,19 @@ func _purchase(item: Dictionary, sale: InvoPendingSale, buy: Button, warn: Label
 	buy.disabled = true
 	buy.text = "Processing..."
 	warn.text = ""
+	# Of this moment: another player can sign in during the waits below.
+	var run: int = _run
+	var email: String = Invo.player_email
+	var player_name: String = Invo.player_name if not Invo.player_name.is_empty() else email
+	var phone: String = Invo.player_phone
 	if OS.has_feature("web"):
 		# Godot starts to copy user:// into the browser's storage on the next frame.
 		# It does not tell when that is done, so only the start can be waited for.
 		await get_tree().process_frame
 		await get_tree().process_frame
-	var res: InvoResult = await server.purchase_item(sale.id, Invo.player_email,
-			Invo.player_name if not Invo.player_name.is_empty() else Invo.player_email,
+	var res: InvoResult = await server.purchase_item(sale.id, email, player_name,
 			sale.item, str(item.get("name", "")), sale.quantity, sale.price, _total(sale),
-			Invo.player_phone, str(item.get("description", "")), str(item.get("category", "")))
+			phone, str(item.get("description", "")), str(item.get("category", "")))
 	# Also when the sheet was closed meanwhile: the end is known now.
 	var end: InvoPendingSale.End = sale.settle(res, false) # sold: stays saved until the player presses Done
 	if end == InvoPendingSale.End.SOLD:
@@ -301,7 +321,7 @@ func _purchase(item: Dictionary, sale: InvoPendingSale, buy: Button, warn: Label
 	# device, and knows that this one was never sold. Go on with that one, at the player's
 	# tap, also when an earlier try of this one had no answer.
 	var taken: bool = _take_over(sale, res)
-	if not is_instance_valid(buy):
+	if not is_instance_valid(buy) or run != _run:
 		return
 	if taken:
 		_confirm_item(item)
@@ -329,6 +349,7 @@ func _purchase(item: Dictionary, sale: InvoPendingSale, buy: Button, warn: Label
 
 # Asks INVO how the sale ended, and shows it. Sends no purchase.
 func _ask_and_show(item: Dictionary, sale: InvoPendingSale, buy: Button, warn: Label, hops: int = 0) -> void:
+	var run: int = _run
 	var end: InvoPendingSale.End = InvoPendingSale.End.OPEN
 	var server: InvoSandboxServer = Invo.commerce()
 	# Also while a try still runs: its screen may be gone, and the answer with it.
@@ -338,12 +359,12 @@ func _ask_and_show(item: Dictionary, sale: InvoPendingSale, buy: Button, warn: L
 		var answer: InvoResult = await server.get_item_order_details("", "", sale.id)
 		end = sale.settle_from_order(answer, asked_at, tries, _no_server(), false)
 		if hops < 3 and _take_over(sale, answer):
-			if is_instance_valid(buy):
+			if is_instance_valid(buy) and run == _run:
 				_confirm_item(item, "", hops + 1)
 			return
 	if end == InvoPendingSale.End.SOLD:
 		_wallet.notify_wallet_changed()
-	if not is_instance_valid(buy):
+	if not is_instance_valid(buy) or run != _run:
 		return
 	if end != InvoPendingSale.End.OPEN:
 		await _show_end(end, item, sale, buy, warn)

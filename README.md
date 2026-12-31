@@ -97,6 +97,8 @@ wallet.set_item_catalog([{"item_id": "sword_01", "name": "Ember Sword", "price":
 wallet.open("Store")            # or "Send", "Transfer", "Collect", "Phone"; F8 toggles
 ```
 
+When another player signs in, call `Invo.set_active_player()` again and set their player token right before or right after it. The wallet then starts again, and `Invo.active_player_changed` tells your own screens to forget the earlier player too.
+
 `light_theme = true` switches palettes; `InvoUiTheme.build(your_palette)` re-skins it. `invo_wallet_overlay.tscn` is the same window for adding as an autoload. With no credentials configured, debug builds use an **offline mock** so every flow works immediately, and in the sandbox a SANDBOX mark and a test sign-in form appear (never in release builds).
 
 ## Phone approvals and the return to your game

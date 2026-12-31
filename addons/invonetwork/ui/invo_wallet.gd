@@ -56,6 +56,8 @@ func _ready() -> void:
 	if OS.is_debug_build() and not Invo.is_mock_enabled() 			and OS.get_environment(Invo.SECRET_ENV_VAR).strip_edges().is_empty() 			and str(ProjectSettings.get_setting(Invo.SETTING_SANDBOX_SECRET, "")).strip_edges().is_empty() 			and str(ProjectSettings.get_setting(Invo.SETTING_TOKEN_ENDPOINT, "")).strip_edges().is_empty():
 		Invo.enable_mock()
 	Invo.balance_updated.connect(func(b: Dictionary) -> void: last_balance = b)
+	Invo.active_player_changed.connect(_on_player_changed)
+	Invo.logged_in.connect(_on_logged_in)
 	_build()
 	get_viewport().size_changed.connect(_fit)
 	_fit()
@@ -159,6 +161,17 @@ static func balance_text(balance: Dictionary) -> String:
 	var d: Dictionary = rows[0]
 	return "%s %s" % [InvoUi.amount(d.get("available_balance", d.get("total_balance", "0"))),
 			d.get("currency_name", d.get("currency_symbol", ""))]
+
+
+func _on_player_changed() -> void:
+	last_balance = {} # the earlier player's
+	if not Invo._token_is_old:
+		_on_logged_in("")
+
+
+func _on_logged_in(_identity_id: String) -> void:
+	if _root.visible:
+		Invo.fetch_balance()
 
 
 ## Called by panels after anything that moves the player's balance.
