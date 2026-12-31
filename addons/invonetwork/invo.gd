@@ -61,6 +61,10 @@ var player_phone: String = ""
 var player_name: String = ""
 
 var _logins: int = 0 # how often a player token was set
+# A second set_active_player() for the same player, then a token: theirs, or the next player's?
+var _called_again: bool = false
+var _token_in_doubt: bool = false
+var _player_in_doubt: bool = false # the player changed with such a token
 var _logins_started: int = 0
 var _login_done: int = 0 # the newest of them that is answered
 var _provider_login: int = -1 # the value of _logins that login_via_backend()'s token provider belongs to
@@ -146,11 +150,18 @@ func _store_token(token: String, identity_id: String, login: int) -> void:
 	_login_done = login
 	_client.set_token(token)
 	_logins += 1
+	_client._login += 1
 	if _player_came_first:
 		_token_email = player_email.to_lower()
 	_token_came_first = not _player_came_first
 	_player_came_first = false
 	_token_is_old = false
+	_token_in_doubt = _called_again
+	_called_again = false
+	if _player_in_doubt: # what was asked since then may be about the earlier player
+		_player_in_doubt = false
+		_client._player += 1
+		active_player_changed.emit()
 	if _client.has_token():
 		logged_in.emit(identity_id)
 
@@ -232,7 +243,13 @@ func set_active_player(email: String, phone: String = "", display_name: String =
 	player_phone = phone.strip_edges()
 	player_name = display_name.strip_edges()
 	var changed: bool = player_email.to_lower() != before
+	if not changed and not _token_came_first:
+		_called_again = true
+		return # a new phone number or name, or a sign-in whose token comes next
 	_player_came_first = not _token_came_first
+	_player_in_doubt = changed and _token_came_first and _token_in_doubt
+	_token_in_doubt = false
+	_called_again = not changed
 	_token_came_first = false
 	if not _player_came_first:
 		_token_email = player_email.to_lower()

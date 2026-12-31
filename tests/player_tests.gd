@@ -22,13 +22,13 @@ func _ready() -> void:
 	Invo.balance_updated.connect(func(b: Dictionary) -> void:
 		if Invo.player_email.begins_with("b"):
 			_balances.append(InvoWallet.balance_text(b)))
-	for test: Callable in [_test_balance, _test_token, _test_login, _test_login_order, _test_login_ended, _test_purchase, _test_checkout, _test_collect, _test_send, _test_phone]:
+	for test: Callable in [_test_balance, _test_token, _test_login, _test_login_order, _test_login_ended, _test_same_player, _test_purchase, _test_checkout, _test_collect, _test_send, _test_phone]:
 		# The player's email first or their token first: games do both.
 		for token_first: bool in [false, true]:
 			await _start()
 			await test.call(func() -> void: _sign_in("b", token_first))
 	_wallet.queue_free()
-	_check(_passed + _failed == 56, "every test ran to its end")
+	_check(_passed + _failed == 60, "every test ran to its end")
 	print("\n[tests] %d passed, %d failed" % [_passed, _failed])
 	get_tree().quit(0 if _failed == 0 else 1)
 
@@ -106,6 +106,21 @@ func _test_login_ended(b_signs_in: Callable) -> void:
 	_say["pending b"] = [_answer(401, {"error": "expired", "code": "SDK_TOKEN_EXPIRED"})]
 	await Invo.client().get_pending_actions()
 	_check(Invo.client().token() == "token-b" and not "token a" in _asked, "B's ended token is not renewed with A's login")
+
+
+func _test_same_player(b_signs_in: Callable) -> void:
+	Invo.set_active_player("a@example.com", "+12025550109", "A") # only a new phone number
+	b_signs_in.call()
+	var res: InvoResult = await Invo.fetch_balance()
+	_check(res.ok and _balances.has("5 Gems") and not _balances.has("900 Gems"), "B's token is taken for B's")
+	await _start()
+	_slow["pending a"] = 0.2
+	var got: Array[InvoResult] = []
+	var ask: Callable = func() -> void: got.append(await Invo.client().get_pending_actions())
+	ask.call()
+	Invo.set_player_token("token-b") # a list asked with an earlier token is asked for once more
+	await _until(func() -> bool: return not got.is_empty())
+	_check(got.size() == 1 and got[0].ok and "pending b" in _asked, "a list is asked for again with the new token")
 
 
 func _test_purchase(b_signs_in: Callable) -> void:

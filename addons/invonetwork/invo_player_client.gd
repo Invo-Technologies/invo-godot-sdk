@@ -25,6 +25,8 @@ var token_provider: Callable = Callable()
 var _refreshing: bool = false
 # Counts the changes of player, see Invo.set_active_player().
 var _player: int = 0
+# Counts the tokens set from outside, not the renewed ones.
+var _login: int = 0
 var _last_refresh_ok: bool = false
 
 
@@ -418,9 +420,12 @@ func _get_with_token_retry(path: String) -> InvoResult:
 	if not has_token():
 		return _no_token_failure()
 	var player: int = _player
+	var login: int = _login
 	var res: InvoResult = await _http.get_json(path, _auth())
 	if player != _player: # an answer about the player before
 		return _player_changed()
+	if login != _login and has_token(): # asked with an earlier token
+		return await _get_with_token_retry(path)
 	if res.ok or res.error == null or not res.error.is_token_expired() \
 			or not token_provider.is_valid():
 		return res
