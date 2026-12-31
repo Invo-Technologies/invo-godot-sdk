@@ -21,7 +21,6 @@ var request_id: String = ""
 static var _promotable_re: RegEx = null
 static var _insufficient_re: RegEx = null
 static var _not_enrolled_re: RegEx = null
-static var _duplicate_re: RegEx = null
 static var _bare_token_re: RegEx = null
 
 
@@ -33,7 +32,6 @@ static func _regexes() -> void:
 		"|no_channel_on_file|rate_limited)$")
 	_insufficient_re = RegEx.create_from_string("(?i)insufficient[_ ]balance")
 	_not_enrolled_re = RegEx.create_from_string("(?i)receiver_not_enrolled_use_claim_code")
-	_duplicate_re = RegEx.create_from_string("(?i)duplicate")
 
 
 static func make(p_message: String, p_code: String = "", p_status: int = 0,
@@ -265,11 +263,12 @@ func is_device_approval_already_pending() -> bool:
 	return code == "DEVICE_APPROVAL_ALREADY_PENDING"
 
 
-## Idempotency-keyed duplicate (item purchase -> 409).
+## 409 DUPLICATE_REQUEST: an item sale with this client_request_id is over. That does
+## not mean the player has the item: body.original_status says how it ended, and only
+## "completed" is sold. Decided by the code alone, never by words in the message.
+## Sends and transfers answer a repeat with a 409 without a code, so this is false there.
 func is_duplicate_request() -> bool:
-	_regexes()
-	return code == "DUPLICATE_REQUEST" \
-			or (status == 409 and _duplicate_re.search(message) != null)
+	return code == "DUPLICATE_REQUEST"
 
 
 ## Seconds to wait before retrying a throttled call (-1.0 when absent/invalid).

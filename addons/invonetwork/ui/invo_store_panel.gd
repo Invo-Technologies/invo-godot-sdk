@@ -195,18 +195,34 @@ func _build_items() -> void:
 		_items.add_child(card)
 
 
-func _confirm_item(item: Dictionary) -> void:
+# note: what to tell the player about the purchase before this one.
+# hops: how many sales of the server were taken over in a row, without a tap.
+func _confirm_item(item: Dictionary, note: String = "", hops: int = 0) -> void:
 	if Invo.player_email.is_empty():
 		_message.text = "Sign in before making a purchase."
 		return
-	if _confirm != null:
+	# A purchase of this item without a clear end goes on: the same ID, quantity and price.
+	var sale: InvoPendingSale = _find_sale(item)
+	if sale != null and sale.unreadable:
+		push_warning("[Invo] Can't read the open sale in %s." % sale.path())
+		if not await _rebuild(sale):
+			_message.text = InvoPlayerCopy.PURCHASE_NOT_READABLE
+			return
+		_message.text = ""
+		sale = _find_sale(item)
+	var is_open: bool = sale != null
+	if sale == null:
+		sale = InvoPendingSale.create(Invo.game_id, _environment(), Invo.player_email,
+				str(item.get("item_id", "")), 1, str(item.get("price", 0)))
+	if is_instance_valid(_confirm):
 		_confirm.queue_free()
 	_confirm = InvoUi.card("InvoCardRaised")
 	var col: VBoxContainer = InvoUi.vbox(InvoUiTheme.UNIT)
 	_confirm.add_child(col)
 	col.add_child(InvoUi.label("Confirm purchase", "InvoHeading"))
 	for pair: Array in [["Item", str(item.get("name", ""))],
-			["Price", "%s %s" % [InvoUi.amount(item.get("price", 0)), _wallet.currency_name()]],
+			["Quantity", str(sale.quantity)],
+			["Price", "%s %s" % [InvoUi.amount(_total(sale)), _wallet.currency_name()]],
 			["Player", Invo.player_name if not Invo.player_name.is_empty() else Invo.player_email],
 			["Game", _wallet.game_name()]]:
 		var r: HBoxContainer = InvoUi.hbox()
@@ -216,50 +232,86 @@ func _confirm_item(item: Dictionary) -> void:
 		col.add_child(r)
 	col.add_child(InvoUi.label("Paid from your in-game balance.", "InvoCaption"))
 	col.add_child(InvoUi.label("This can't be undone.", "InvoCaption"))
-	var warn: Label = InvoUi.label("", "InvoDanger", true)
+	var warn: Label = InvoUi.label(note, "InvoDanger", true)
 	col.add_child(warn)
 	var buttons: HBoxContainer = InvoUi.hbox()
-	var cancel: Button = InvoUi.button("Cancel", "InvoSecondaryButton", func() -> void: _confirm.queue_free())
+	var sheet: PanelContainer = _confirm
+	var cancel: Button = InvoUi.button("Cancel", "InvoSecondaryButton", func() -> void: sheet.queue_free())
 	cancel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	buttons.add_child(cancel)
 	var buy: Button = InvoUi.button("Buy", "InvoPrimaryButton")
 	buy.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	buttons.add_child(buy)
 	col.add_child(buttons)
-	# One client_request_id per purchase intent, reused on retry: a retry of
-	# this intent must not be charged twice.
-	var request_id: String = InvoSandboxServer.new_client_request_id()
-	buy.pressed.connect(_purchase.bind(item, request_id, buy, warn))
+	buy.pressed.connect(_purchase.bind(item, sale, buy, warn))
 	add_child(_confirm)
 	move_child(_confirm, get_child_count() - 2)
+	if is_open and sale.unsure:
+		# Only ask how it ended. Sending it again needs the player's tap.
+		warn.text = InvoPlayerCopy.CHECKING_PURCHASE
+		buy.disabled = true
+		buy.text = "Checking..."
+		await _ask_and_show(item, sale, buy, warn, hops)
 
 
-func _purchase(item: Dictionary, request_id: String, buy: Button, warn: Label) -> void:
+func _purchase(item: Dictionary, sale: InvoPendingSale, buy: Button, warn: Label) -> void:
+	if buy.disabled:
+		return
 	var server: InvoSandboxServer = Invo.commerce()
 	if server == null:
 		warn.text = "This build is not connected to its game server."
 		return
+	# Something else may have started a purchase since this sheet opened, or
+	# another player signed in. Show that one first, and send nothing.
+	var saved: InvoPendingSale = _find_sale(item)
+	if sale.player != InvoPendingSale.hash_of(Invo.player_email) \
+			or (saved != null and (saved.unreadable or saved.id != sale.id)):
+		_confirm_item(item)
+		return
+	if sale.is_sending():
+		warn.text = InvoPlayerCopy.CHECKING_PURCHASE
+		return
+	if saved != null:
+		sale.unsure = saved.unsure # as an earlier sheet left it
+		sale.tries = saved.tries
+	if not sale.start_send():
+		warn.text = InvoPlayerCopy.PURCHASE_NOT_SAVED
+		return
 	buy.disabled = true
 	buy.text = "Processing..."
 	warn.text = ""
-	var price: Variant = item.get("price", 0)
-	var res: InvoResult = await server.purchase_item(request_id, Invo.player_email,
+	if OS.has_feature("web"):
+		# Godot starts to copy user:// into the browser's storage on the next frame.
+		# It does not tell when that is done, so only the start can be waited for.
+		await get_tree().process_frame
+		await get_tree().process_frame
+	var res: InvoResult = await server.purchase_item(sale.id, Invo.player_email,
 			Invo.player_name if not Invo.player_name.is_empty() else Invo.player_email,
-			str(item.get("item_id", "")), str(item.get("name", "")), 1, price, price,
+			sale.item, str(item.get("name", "")), sale.quantity, sale.price, _total(sale),
 			Invo.player_phone, str(item.get("description", "")), str(item.get("category", "")))
+	# Also when the sheet was closed meanwhile: the end is known now.
+	var end: InvoPendingSale.End = sale.settle(res)
+	if end == InvoPendingSale.End.SOLD:
+		_wallet.notify_wallet_changed()
+	# Your server has another open sale of this item, such as from the player's other
+	# device, and knows that this one was never sold. Go on with that one, at the player's
+	# tap, also when an earlier try of this one had no answer.
+	var taken: bool = _take_over(sale, res)
 	if not is_instance_valid(buy):
 		return
-	if res.ok or res.error.is_duplicate_request():
-		buy.text = "Purchase Complete"
-		if not res.ok:
-			warn.text = "This purchase already went through."
-		_wallet.notify_wallet_changed()
-		await get_tree().create_timer(1.2).timeout
-		if is_instance_valid(_confirm):
-			_confirm.queue_free()
+	if taken:
+		_confirm_item(item)
 		return
-	warn.text = InvoPlayerCopy.purchase(res.error)
-	if InvoPlayerCopy.is_rate_limited(res.error):
+	if end == InvoPendingSale.End.OPEN and res.error != null and res.error.is_duplicate_request():
+		# It is over, but this answer does not say how, such as after a change of email.
+		warn.text = InvoPlayerCopy.CHECKING_PURCHASE
+		await _ask_and_show(item, sale, buy, warn)
+		return
+	if end != InvoPendingSale.End.OPEN:
+		await _show_end(end, item, sale, buy, warn, res)
+		return
+	warn.text = InvoPlayerCopy.CHECKING_PURCHASE if sale.unsure else InvoPlayerCopy.purchase(res.error)
+	if res.error != null and InvoPlayerCopy.is_rate_limited(res.error):
 		var seconds: int = clampi(int(ceil(res.error.retry_after_seconds())) if res.error.retry_after_seconds() >= 0.0 else 10, 1, 120)
 		while seconds > 0 and is_instance_valid(buy):
 			buy.text = "Try again in %ds" % seconds
@@ -269,6 +321,100 @@ func _purchase(item: Dictionary, request_id: String, buy: Button, warn: Label) -
 			return
 	buy.text = "Try Again"
 	buy.disabled = false
+
+
+# Asks INVO how the sale ended, and shows it. Sends no purchase.
+func _ask_and_show(item: Dictionary, sale: InvoPendingSale, buy: Button, warn: Label, hops: int = 0) -> void:
+	var end: InvoPendingSale.End = InvoPendingSale.End.OPEN
+	var server: InvoSandboxServer = Invo.commerce()
+	if server != null and not sale.is_sending():
+		var asked_at: int = InvoPendingSale.now()
+		var tries: int = sale.tries
+		var answer: InvoResult = await server.get_item_order_details("", "", sale.id)
+		end = sale.settle_from_order(answer, asked_at, tries, _no_server())
+		if hops < 3 and _take_over(sale, answer):
+			if is_instance_valid(buy):
+				_confirm_item(item, "", hops + 1)
+			return
+	if end == InvoPendingSale.End.SOLD:
+		_wallet.notify_wallet_changed()
+	if not is_instance_valid(buy):
+		return
+	if end != InvoPendingSale.End.OPEN:
+		await _show_end(end, item, sale, buy, warn)
+		return
+	buy.text = "Try Again"
+	buy.disabled = false
+
+
+# SALE_OPEN: the server names the sale to go on with. False: nothing changed.
+func _take_over(sale: InvoPendingSale, answer: InvoResult) -> bool:
+	if answer.ok or answer.error.code != "SALE_OPEN" or not answer.error.body is Dictionary:
+		return false
+	var other: Variant = (answer.error.body as Dictionary).get("sale")
+	return other is Dictionary and sale.take_over(other)
+
+
+func _show_end(end: InvoPendingSale.End, item: Dictionary, sale: InvoPendingSale, buy: Button,
+		warn: Label, res: InvoResult = null) -> void:
+	match end:
+		InvoPendingSale.End.SOLD:
+			buy.disabled = true
+			buy.text = "Purchase Complete"
+			warn.text = "" if res != null and res.ok else "This purchase already went through."
+			var sheet: PanelContainer = _confirm
+			await get_tree().create_timer(1.2).timeout
+			if is_instance_valid(sheet):
+				sheet.queue_free()
+		InvoPendingSale.End.UNDONE:
+			_wallet.notify_wallet_changed()
+			_confirm_item(item, "Your earlier purchase was cancelled or refunded. Buying now is a new purchase.")
+		InvoPendingSale.End.NEVER_SOLD:
+			_confirm_item(item, "Your earlier purchase did not go through. Nothing was charged.")
+		_: # not enough coins, or a clear no: this sale is over
+			var why: String = InvoPlayerCopy.purchase(res.error)
+			if sale.price != str(item.get("price", 0)):
+				_confirm_item(item, why)
+				return
+			sale.id = InvoSandboxServer.new_client_request_id()
+			warn.text = why
+			buy.text = "Try Again"
+			buy.disabled = false
+
+
+# A file that can't be read may hold an open sale. Your server knows them too. In the
+# sandbox mode there is no server to ask, and no real money.
+func _rebuild(sale: InvoPendingSale) -> bool:
+	if _no_server():
+		return sale.move_aside()
+	var server: InvoSandboxServer = Invo.commerce()
+	var answer: InvoResult = await server.get_open_item_sales() if server != null else null
+	if answer == null or not answer.ok or not answer.dict().get("sales") is Array:
+		return false
+	var now: InvoPendingSale = InvoPendingSale.find(Invo.game_id, _environment(), Invo.player_email, sale.item)
+	if now == null or not now.unreadable:
+		return true # done by another screen meanwhile
+	for known: Variant in answer.dict()["sales"]:
+		if known is Dictionary and (known as Dictionary).get("item_id") == sale.item:
+			return sale.take_over(known) # writes over the file
+	return sale.move_aside()
+
+
+# The sandbox mode talks straight to INVO. Otherwise commerce() goes to your server.
+static func _no_server() -> bool:
+	return Invo.is_mock_enabled() or Invo.environment == "sandbox"
+
+
+func _find_sale(item: Dictionary) -> InvoPendingSale:
+	return InvoPendingSale.find(Invo.game_id, _environment(), Invo.player_email, str(item.get("item_id", "")))
+
+
+static func _environment() -> String:
+	return "mock" if Invo.is_mock_enabled() else Invo.environment
+
+
+static func _total(sale: InvoPendingSale) -> String:
+	return sale.price if sale.quantity == 1 else "%.2f" % (InvoValidate.money_value(sale.price) * sale.quantity)
 
 
 # ------------------------------------------------------------------ bits

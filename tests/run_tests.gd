@@ -24,6 +24,7 @@ func _run_all() -> void:
 	await _test_no_retry_on_non_idempotent()
 	await _test_network_error_retry()
 	await _test_purchase_item_validation()
+	await _test_item_purchase_sent_once()
 	await _test_mock_insufficient_balance()
 	await _test_mint_requires_token_field()
 	await _test_token_refresh()
@@ -191,6 +192,32 @@ func _test_purchase_item_validation() -> void:
 	_check(not ok_res.ok and ok_res.error.code == "INVALID_RESPONSE" and state["attempts"] == 1,
 			"valid item purchase reached the wire; empty body flagged INVALID_RESPONSE")
 	http.queue_free()
+
+
+# Only a tap may send a purchase, a send or a transfer: whatever goes wrong, it is sent once.
+func _test_item_purchase_sent_once() -> void:
+	var calls: Dictionary = {
+		"item purchase": func(server: InvoSandboxServer) -> InvoResult: return await server.purchase_item(
+				"once", "p@example.com", "P", "sword", "Sword", 1, "2.00", "2.00"),
+		"send": func(server: InvoSandboxServer) -> InvoResult: return await server.initiate_send(
+				"once", "P", "p@example.com", "+12025550143", "+12025550144", "2", "5"),
+		"transfer": func(server: InvoSandboxServer) -> InvoResult: return await server.initiate_transfer(
+				"once", "P", "p@example.com", "+12025550143", "+12025550143", "2", "5"),
+	}
+	for what: String in calls:
+		for answer: Dictionary in [{"network_error": true, "message": "down"}, {"network_error": true, "timeout": true},
+				{"status": 429, "headers": {"retry-after": "0"}, "body": {}}, {"status": 500, "headers": {}, "body": {}},
+				{"status": 502, "headers": {}, "body": ""}, {"status": 503, "headers": {}, "body": {}},
+				{"status": 504, "headers": {}, "body": ""}]:
+			var state: Dictionary = {"attempts": 0}
+			var http: InvoHttp = _make_http(func(_m: String, _u: String, _h: Dictionary,
+					_b: Variant) -> Dictionary:
+				state["attempts"] += 1
+				return answer)
+			var res: InvoResult = await calls[what].call(InvoSandboxServer.new(http, "secret"))
+			_check(not res.ok and http.max_retries > 0 and state["attempts"] == 1,
+					"%s sent once after %s" % [what, str(answer.get("status", "no answer"))])
+			http.queue_free()
 
 
 func _test_mock_insufficient_balance() -> void:

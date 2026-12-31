@@ -74,8 +74,10 @@ func mint_player_token(player_email: String, player_phone: String = "") -> InvoR
 # ---- Initiate (send / transfer) ----
 
 ## Initiate a cross-game currency SEND. Inspect result.verification_method.
-## receiver_player_email may be "" (send by phone alone). Idempotent on
-## client_request_id.
+## receiver_player_email may be "" (send by phone alone).
+## Sent once, never again by itself: INVO answers a repeat with a 409 that has no
+## transaction_id, and the first answer would be lost. The same client_request_id
+## never starts two.
 func initiate_send(client_request_id: String, sender_player_name: String,
 		sender_player_email: String, sender_player_phone: String,
 		receiver_player_phone: String, receiving_game_id: Variant, amount: Variant,
@@ -96,12 +98,12 @@ func initiate_send(client_request_id: String, sender_player_name: String,
 	if not receiver_player_email.is_empty():
 		body["receiver_player_email"] = receiver_player_email
 	var res: InvoResult = await _http.post_json(
-			"/api/currency-sends/initiate-send", body, _auth, true)
+			"/api/currency-sends/initiate-send", body, _auth, false)
 	return InvoResult.success(InvoMap.to_initiate_result(res.dict())) if res.ok else res
 
 
 ## Initiate a cross-game TRANSFER. target_player_email may be "" (transfer by
-## phone alone). Idempotent on client_request_id.
+## phone alone). Sent once, like initiate_send().
 func initiate_transfer(client_request_id: String, source_player_name: String,
 		source_player_email: String, source_player_phone: String,
 		target_player_phone: String, target_game_id: Variant, amount: Variant,
@@ -122,7 +124,7 @@ func initiate_transfer(client_request_id: String, source_player_name: String,
 	if not target_player_email.is_empty():
 		body["target_player_email"] = target_player_email
 	var res: InvoResult = await _http.post_json(
-			"/api/transfers/initiate-transfer", body, _auth, true)
+			"/api/transfers/initiate-transfer", body, _auth, false)
 	return InvoResult.success(InvoMap.to_initiate_result(res.dict())) if res.ok else res
 
 
@@ -268,6 +270,11 @@ func get_order_details(order_id: String = "", transaction_id: String = "") -> In
 ## a 409, err.is_duplicate_request()); insufficient balance is a 400
 ## (err.is_insufficient_balance(); required_amount/current_balance on body).
 ## Grant the item off the item.purchased webhook, not just this response.
+## Save the client_request_id BEFORE this call and use the same one until the end is
+## known, also after a restart: InvoPendingSale does that. A new ID after a lost
+## answer can charge the player twice.
+## Sent once, never again by itself: if the first try never arrived, a repeat would be
+## the first charge, without a tap from the player.
 func purchase_item(client_request_id: String, player_email: String, player_name: String,
 		item_id: String, item_name: String, item_quantity: int, unit_price: Variant,
 		total_price: Variant, player_phone: String = "", item_description: String = "",
@@ -318,7 +325,7 @@ func purchase_item(client_request_id: String, player_email: String, player_name:
 	if not item_category.is_empty():
 		body["item_category"] = item_category
 	var res: InvoResult = await _http.post_json(
-			"/api/item-purchases/purchase-item", body, _auth, true)
+			"/api/item-purchases/purchase-item", body, _auth, false)
 	if not res.ok:
 		return res
 	var raw: Dictionary = res.dict()
@@ -337,6 +344,12 @@ func purchase_item(client_request_id: String, player_email: String, player_name:
 		"financial_breakdown": raw.get("financial_breakdown"),
 		"raw": raw,
 	})
+
+
+## This player's item sales without a clear end, as YOUR server has them: `sales`, a list
+## of {client_request_id, item_id, item_quantity, unit_price}. INVO has no such route.
+func get_open_item_sales() -> InvoResult:
+	return await _http.get_json("/api/open-sales", _auth)
 
 
 ## Paginated item-purchase history. limit/offset < 0 means "backend default".
@@ -364,6 +377,9 @@ func get_item_purchase_history(player_email: String, limit: int = -1,
 
 ## Look up one item order by EXACTLY ONE of the three identifiers.
 ## Use client_request_id for saga/recovery: "did this purchase complete?"
+## 404 "Order not found": INVO has no finished sale with this ID. One that is still
+## running can't be seen yet, so this is no reason to buy again with a new ID. Your own
+## server can answer `state` instead (in `raw`): "sold", "over", "unsure" or "not_sold".
 func get_item_order_details(order_id: String = "", transaction_id: String = "",
 		client_request_id: String = "") -> InvoResult:
 	var provided: int = 0
