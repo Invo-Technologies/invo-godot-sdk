@@ -2,6 +2,26 @@
 
 All notable changes to the INVO Godot SDK. Versioning follows [SemVer](https://semver.org/); the API surface tracks the INVO backend and mirrors the [web (npm)](https://www.npmjs.com/package/@invonetwork/web-sdk) and [Python (PyPI)](https://pypi.org/project/invonetwork/) SDKs (currently v2.4.1 parity).
 
+## [0.6.2] - 2026-12-30
+
+A player who left the store before a purchase was answered could pay twice for one item.
+
+### Fixed
+- **The store said nothing about a sale that ended as sold while nobody was looking.** The player tapped Buy
+  and left, the purchase went through, and the next opening of the item offered Buy again. The sale now
+  stays saved until the player presses Done. If the confirm screen, its page, the wallet, the scene or the
+  game went away before that, the next opening of the item says that it already went through, and offers
+  no Buy. That works after a restart too.
+- When the wallet was freed while a purchase was on its way, the store said "We're checking your purchase" for
+  up to 90 seconds without asking. It now asks at once.
+
+### Changed
+- "Purchase Complete" stays on the screen with one button, Done. It no longer closes by itself.
+
+### Added
+- `InvoPendingSale.mark_seen()`, and `seen` in `settle()` and `settle_from_order()`, true when left out. For a
+  screen of your own pass false, and call `mark_seen()` when the player closes your message.
+
 ## [0.6.1] - 2026-12-30
 
 A player could be charged twice for one item when the answer to the purchase got lost.
