@@ -146,4 +146,8 @@ func _check(condition: bool, test_name: String) -> void:
 
 func _finish() -> void:
 	print("\n[tests] %d passed, %d failed" % [_passed, _failed])
-	get_tree().quit(0 if _failed == 0 else 1)
+	if _failed > 0:
+		get_tree().quit(1)
+		return
+	# Then the item sales whose answer is lost. That scene ends the run.
+	get_tree().change_scene_to_file("res://tests/sale_tests.tscn")

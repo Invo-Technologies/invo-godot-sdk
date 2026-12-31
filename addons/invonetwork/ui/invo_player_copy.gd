@@ -30,6 +30,20 @@ const PASSKEY_SCOPE_GAME_COPY: String = "This passkey was set up in another app 
 		"that app's transactions. Set up a passkey here to approve this one."
 
 
+## While the end of an item purchase is not known.
+const CHECKING_PURCHASE: String = "We're checking your purchase. You won't be charged twice."
+const PURCHASE_NOT_SAVED: String = "This device could not save the purchase, so it was not sent. " + \
+		"Free some space, then try again."
+const PURCHASE_NOT_READABLE: String = "We can't check your earlier purchase of this item right now, " + \
+		"so nothing was sent. Please try again later."
+
+
+## INVO answers a repeated send or transfer with a 409 without a code. That is also
+## what an unknown conflict looks like, so claim no more than "may".
+static func is_repeat(e: InvoError) -> bool:
+	return e.is_duplicate_request() or (e.status == 409 and e.code.is_empty())
+
+
 static func send(e: InvoError) -> String:
 	if e == null:
 		return "Something went wrong. Please try again."
@@ -40,8 +54,8 @@ static func send(e: InvoError) -> String:
 	if e.is_phone_share_approval_required():
 		return "This phone number is shared with another account, so it needs approval before " + \
 				"currency can move. The account holder must approve the number in the Invo app, then try again."
-	if e.is_duplicate_request():
-		return "That request was already processed. Nothing was charged twice."
+	if is_repeat(e):
+		return "This send may already have been started. Check your balance before you try again."
 	if e.code == "TENANT_NOT_MIGRATED":
 		return "Phone approval is not enabled for this game yet. Contact Invo to enable it."
 	if e.is_passkey_required():
@@ -84,20 +98,23 @@ static func transfer(e: InvoError, fallback: String = "That transfer could not b
 		message = PASSKEY_SCOPE_GAME_COPY
 	elif e.status == 403:
 		message = "Invo declined this transfer for this account."
-	elif e.is_duplicate_request():
-		message = "This transfer was already submitted. Check your balance before trying again."
+	elif is_repeat(e):
+		message = "This transfer may already have been started. Check your balance before trying again."
 	elif e.status >= 500:
 		message = "Invo is having trouble right now. Try again in a few minutes."
 	return message + _ref(e, "ref")
 
 
 static func purchase(e: InvoError) -> String:
+	if e.code == "SALE_OPEN":
+		return CHECKING_PURCHASE
 	if is_network_error(e):
 		return "No connection. Check your network and try again."
 	if is_rate_limited(e):
 		return "Too many attempts. Please wait before trying again."
-	if e.is_duplicate_request():
-		return "This purchase already went through."
+	if e.is_phone_share_approval_required():
+		return "This phone number is shared with another account, so it needs approval first. " + \
+				"The account holder must approve the number in the Invo app, then try again."
 	if e.status == 401 or e.status == 403:
 		return "This game is not authorised to complete the purchase."
 	if e.status >= 500:

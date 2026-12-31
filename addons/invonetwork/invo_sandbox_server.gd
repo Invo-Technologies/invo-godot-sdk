@@ -268,10 +268,14 @@ func get_order_details(order_id: String = "", transaction_id: String = "") -> In
 ## a 409, err.is_duplicate_request()); insufficient balance is a 400
 ## (err.is_insufficient_balance(); required_amount/current_balance on body).
 ## Grant the item off the item.purchased webhook, not just this response.
+## Save the client_request_id BEFORE this call and use the same one until the end is
+## known, also after a restart: InvoPendingSale does that. A new ID after a lost
+## answer can charge the player twice. retry = false sends once, without the
+## automatic repeats after a lost answer, a 429 or a 5xx.
 func purchase_item(client_request_id: String, player_email: String, player_name: String,
 		item_id: String, item_name: String, item_quantity: int, unit_price: Variant,
 		total_price: Variant, player_phone: String = "", item_description: String = "",
-		item_category: String = "") -> InvoResult:
+		item_category: String = "", retry: bool = true) -> InvoResult:
 	var required: Dictionary = {
 		"clientRequestId": client_request_id,
 		"playerEmail": player_email,
@@ -318,7 +322,7 @@ func purchase_item(client_request_id: String, player_email: String, player_name:
 	if not item_category.is_empty():
 		body["item_category"] = item_category
 	var res: InvoResult = await _http.post_json(
-			"/api/item-purchases/purchase-item", body, _auth, true)
+			"/api/item-purchases/purchase-item", body, _auth, retry)
 	if not res.ok:
 		return res
 	var raw: Dictionary = res.dict()
@@ -337,6 +341,12 @@ func purchase_item(client_request_id: String, player_email: String, player_name:
 		"financial_breakdown": raw.get("financial_breakdown"),
 		"raw": raw,
 	})
+
+
+## This player's item sales without a clear end, as YOUR server has them: `sales`, a list
+## of {client_request_id, item_id, item_quantity, unit_price}. INVO has no such route.
+func get_open_item_sales() -> InvoResult:
+	return await _http.get_json("/api/open-sales", _auth)
 
 
 ## Paginated item-purchase history. limit/offset < 0 means "backend default".
@@ -364,6 +374,9 @@ func get_item_purchase_history(player_email: String, limit: int = -1,
 
 ## Look up one item order by EXACTLY ONE of the three identifiers.
 ## Use client_request_id for saga/recovery: "did this purchase complete?"
+## 404 "Order not found": INVO has no finished sale with this ID. One that is still
+## running can't be seen yet, so this is no reason to buy again with a new ID. Your own
+## server can answer `state` instead (in `raw`): "sold", "over", "unsure" or "not_sold".
 func get_item_order_details(order_id: String = "", transaction_id: String = "",
 		client_request_id: String = "") -> InvoResult:
 	var provided: int = 0

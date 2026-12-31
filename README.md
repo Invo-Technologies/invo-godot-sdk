@@ -47,13 +47,33 @@ if balance.ok:
 await Invo.open_checkout("player@example.com", "4.99")
 
 # Spend game currency on an item (direct sandbox mode):
-var purchase := await Invo.sandbox().purchase_item(
-    "order-123",              # client_request_id (idempotency key)
-    "player@example.com", "PlayerName",
-    "sword_01", "Iron Sword", 1, "10.00", "10.00")
-if not purchase.ok and purchase.error.is_insufficient_balance():
-    print("not enough gold")
+# The sale is saved before it is sent. If the answer gets lost, the next tap finds the
+# same sale, with the same request ID, and the player is not charged twice.
+var sale := InvoPendingSale.find(Invo.game_id, Invo.environment, "player@example.com", "sword_01")
+if sale == null:
+    sale = InvoPendingSale.create(Invo.game_id, Invo.environment, "player@example.com", "sword_01", 1, "10.00")
+if sale.unreadable or not sale.start_send():
+    return   # not sent
+var answer := await Invo.sandbox().purchase_item(sale.id,
+    "player@example.com", "PlayerName", "sword_01", "Iron Sword",
+    sale.quantity, sale.price, sale.price, "", "", "", false)   # false: one try for each tap
+match sale.settle(answer):
+    InvoPendingSale.End.SOLD: print("bought")
+    InvoPendingSale.End.NOT_ENOUGH: print("not enough gold")
+    InvoPendingSale.End.OPEN: print("We're checking your purchase. You won't be charged twice.")
 ```
+
+### When the answer to an item purchase gets lost
+
+INVO can have taken the coins although your game got no answer. The same `client_request_id` never charges twice, a new one does. The wallet's store and `InvoPendingSale` follow these rules, and code of your own should too:
+
+- One request ID for one sale, saved (in `user://`) before the call, with its quantity and price. If it can't be saved, nothing is sent.
+- Send only when the player taps Buy, never at start or when a screen opens. Opening the screen only asks how the sale ended.
+- A `409` is not "bought". Only `DUPLICATE_REQUEST` with `original_status` `completed` is; `refunded`, `cancelled` and `failed` are over; anything else keeps the sale open. `is_duplicate_request()` now goes by the code only.
+- Never hand out the item for any of this. Your server does that on the `item.purchased` webhook, once per `order_id`.
+- In a web build Godot copies `user://` into the browser's storage a moment after the file is written, and doesn't tell when that is done. A tab closed in that moment can forget the sale. If the browser keeps nothing at all, nothing is sent. The record on your server covers both.
+
+This is for item purchases. INVO answers a repeated send or transfer with a `409` that has no code, and the wallet's Send and Transfer keep their request ID only while the window is open. In code of your own save that ID before `initiate_send()` and `initiate_transfer()` too, and use the same one after a lost answer.
 
 Every call returns an `InvoResult` (`ok` / `data` / `error: InvoError`). `InvoError` carries the backend's stable `code`, HTTP `status`, raw `body`, `request_id`, and the same classifiers as the official SDKs (`is_insufficient_balance()`, `is_phone_share_approval_required()`, `is_steam_value_non_transferable()`, `is_token_expired()`, …).
 
@@ -119,33 +139,39 @@ in the same visit. Two refusals to know:
 In production the game holds only a player token. Phone approvals (begin, poll, settle), balance, destinations and the Collect list use that token directly. Everything that needs the game secret (the store list, item purchases, starting a send or transfer, phone changes) goes through **your game server**, exactly like the Unity SDK:
 
 - **Game Server URL** (`invonetwork/config/game_server_url`): the wallet sends INVO's own `/api/...` paths there with `Authorization: Bearer <player token>`. Your server checks the player, attaches your production key (`X-Game-Secret-Key`; for `/api/v1/game-items/list` also `game_secret` in the body), sets item prices from your own catalog (INVO charges the price it is sent), and forwards to `https://invo.network`.
+- **Lost answers** (from 0.6.1): the store also asks that server two things. Without them it still never charges twice, but it can't find out by itself that a sale never happened, or go on after a damaged file.
+  - `GET /api/item-purchases/order-details?client_request_id=...` answers `{"state": "sold" | "over" | "unsure" | "not_sold"}`. Say `not_sold` only when INVO answers 404 "Order not found" for that ID with the same app's key, and your own last try is at least 15 minutes old by your own clock. INVO's answer passed on unchanged works too, but a 404 never ends a sale.
+  - `GET /api/open-sales` answers `{"sales": [{"client_request_id", "item_id", "item_quantity", "unit_price"}]}` for the player of the session: the sales without a clear end. INVO has no such route.
+  - When you refuse a purchase because the player has an open sale of that item, answer 400 with `error_code` `SALE_OPEN` and that sale in `sale`. The store then goes on with it.
+  - Charge a request ID you know at the price you recorded for it, not at today's.
 - **Checkout session endpoint** (`invonetwork/config/checkout_session_endpoint`): takes `{player_email, usd_amount}` and returns `{checkout_url}` for real-money top-ups.
 
 Your backend also needs these endpoints (sketch, Python server SDK; the JS SDK is equivalent):
 
 ```python
-from invonetwork import InvoServer
-server = InvoServer(game_secret=os.environ["INVO_GAME_SECRET"], environment="production")
+from invonetwork import InvoServer, verify_webhook
+server = InvoServer(game_secret=os.environ["INVO_GAME_SECRET"], base_url="https://invo.network")
 
 @app.post("/invo/token")                     # <- invonetwork/config/player_token_endpoint
 def mint_token():
     player = authenticate_session(request)   # YOUR session auth — never mint blind
-    minted = server.mint_player_token(player.email)
-    return {"token": minted["token"], "identity_id": minted["identity_id"]}
+    minted = server.mint_player_token(player_email=player.email)
+    return {"token": minted.token, "identity_id": minted.identity_id}
 
 @app.post("/invo/webhook")
-def webhook():                               # source of truth for crediting/granting
-    event = server.verify_webhook(request.data, request.headers)  # HMAC-SHA256
-    if event["type"] in ("purchase.completed", "item.purchased"):
-        credit_or_grant(event)               # server-side, never off the client response
-    return "", 204
+def webhook():
+    event = verify_webhook(request.data, request.headers.get("X-Invo-Signature"), os.environ["INVO_WEBHOOK_SECRET"])
+    with database.transaction():             # YOUR database: both lines are saved, or neither
+        if first_time(event.idempotency_key) and event.event_type == "item.purchased":
+            give_item(event.data)            # once per order_id
+    return "", 200                           # purchase.completed: INVO has already added the coins
 ```
 
 Point `invonetwork/config/player_token_endpoint` at `/invo/token`, call `Invo.login_via_backend()`, and client mode is live — token re-mint on expiry is wired automatically.
 
 ## Not included (and why)
 
-- **Webhook verification** — webhooks terminate on your backend; verify and credit there (see above). A game client can't hold the HMAC secret.
+- **Webhook verification**: webhooks terminate on your backend; verify them and give items there (see above). A game client can't hold the HMAC secret.
 - **Passkey (WebAuthn) ceremonies** — a browser capability. Approve/claim ceremonies hand off to INVO's hosted pages / your web companion.
 - **Production checkout/purchase/send/claim calls straight to INVO**: they need the game secret, which never ships in a build, so the wallet sends them to your game server instead (above).
 - **Steam in-client purchase rail** — dedicated endpoints, not yet ported (`purchase_currency` rejects `rail="steam"` with guidance). On the roadmap.
@@ -163,7 +189,8 @@ Point `invonetwork/config/player_token_endpoint` at `/invo/token`, call `Invo.lo
 godot --headless --script res://tests/run_tests.gd   # core
 godot --headless --script res://tests/api_tests.gd   # wallet API calls
 godot --headless --script res://tests/qr_tests.gd    # QR encoder
-godot --headless res://tests/ui_tests.tscn           # wallet window, end to end on the mock
+godot --headless res://tests/ui_tests.tscn           # wallet window, end to end on the mock, then sale_tests
+godot --headless res://tests/sale_tests.tscn         # item sales whose answer is lost
 ```
 
 ## Status / roadmap

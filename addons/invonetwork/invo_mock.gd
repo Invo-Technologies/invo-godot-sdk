@@ -15,6 +15,8 @@ extends RefCounted
 
 static var purchases: int = 0
 static var _balance: float = 120.0
+## client_request_id -> {order_id, player_email} of the items sold.
+static var _item_orders: Dictionary = {}
 
 ## true: change_player_phone answers 409 PHONE_CHANGE_REQUIRES_VERIFICATION
 ## (a secured account -> the email-confirmation path). false: it switches at once.
@@ -41,6 +43,7 @@ static var _phone: String = MOCK_PHONE
 
 static func reset() -> void:
 	purchases = 0
+	_item_orders = {}
 	_balance = 120.0
 	phone_secured = true
 	enrollment_prompt = false
@@ -132,7 +135,20 @@ static func transport(method: String, url: String, _headers: Dictionary,
 			"expires_at": "2999-01-01T00:00:00Z",
 			"expires_in_seconds": 900,
 		})
+	if path.ends_with("/api/item-purchases/order-details"):
+		var asked: String = url.get_slice("client_request_id=", 1).uri_decode()
+		if not _item_orders.has(asked):
+			return _err(404, {"message": "Order not found"})
+		return _ok({"order": {"order_id": _item_orders[asked]["order_id"], "status": "completed"}})
 	if path.ends_with("/api/item-purchases/purchase-item"):
+		var request: String = str(_body(body).get("client_request_id", ""))
+		if _item_orders.has(request):
+			var again: Dictionary = {"error_code": "DUPLICATE_REQUEST",
+					"message": "Duplicate client_request_id. Purchase already processed or pending."}
+			if _item_orders[request]["player_email"] == str(_body(body).get("player_email", "")):
+				again["original_order_id"] = _item_orders[request]["order_id"]
+				again["original_status"] = "completed"
+			return _err(409, again)
 		purchases += 1
 		var total: float = 0.0
 		if body is Dictionary:
@@ -147,6 +163,8 @@ static func transport(method: String, url: String, _headers: Dictionary,
 			}}
 		var previous: float = _balance
 		_balance -= total
+		_item_orders[request] = {"order_id": "mock-order-%d" % purchases,
+				"player_email": str(_body(body).get("player_email", ""))}
 		return _ok({
 			"status": "success",
 			"transaction_id": "mock-item-txn-%d" % purchases,

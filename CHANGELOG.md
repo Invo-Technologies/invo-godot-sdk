@@ -2,6 +2,30 @@
 
 All notable changes to the INVO Godot SDK. Versioning follows [SemVer](https://semver.org/); the API surface tracks the INVO backend and mirrors the [web (npm)](https://www.npmjs.com/package/@invonetwork/web-sdk) and [Python (PyPI)](https://pypi.org/project/invonetwork/) SDKs (currently v2.4.1 parity).
 
+## [0.6.1] - unreleased
+
+A player could be charged twice for one item when the answer to the purchase got lost.
+
+### Fixed
+- **The store made a new `client_request_id` each time the confirm screen opened.** After a lost answer,
+  closing and reopening the screen, or restarting the game, sold the item again. A sale is now saved
+  in `user://` before it is sent, and goes on with the same ID, quantity and price until its end is known.
+  Several items can be open at once. If the sale can't be saved, nothing is sent.
+- **`InvoError.is_duplicate_request()` was true for any 409 with the word "duplicate" in its message**, and
+  the store showed those as bought. It now goes by the code `DUPLICATE_REQUEST` only, and the store shows
+  an item as bought only when `original_status` is `completed`.
+- The store sends one request for each tap. It no longer repeats a purchase by itself.
+- A repeated send or transfer, which INVO answers with a 409 without a code, now says that it may already
+  have been started. Before, it said nothing was charged twice.
+- The README's purchase example used a fixed request ID, and its webhook example added bought coins again
+  and could handle an event twice.
+
+### Added
+- `InvoPendingSale`: saves an open item sale and reads how it ended.
+- `purchase_item(..., retry = true)`: pass false to send once.
+- `get_open_item_sales()`, and `state` in the answer to `get_item_order_details()`: both from your own
+  server, see "Production integration" in the README. Optional.
+
 ## [0.6.0] - 2026-12-18
 
 A player's first send or transfer now works on phones, and two passkey refusals read correctly.
