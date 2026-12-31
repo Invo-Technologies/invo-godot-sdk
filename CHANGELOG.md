@@ -28,6 +28,8 @@ A player could be charged twice for one item when the answer to the purchase got
 
 ### Added
 - `InvoPendingSale`: saves an open item sale and reads how it ended.
+- The store takes over the open sale that your server names with `SALE_OPEN`, in the answer to a purchase
+  or to `order-details`. If that sale can't be saved, the store keeps its own.
 - `get_open_item_sales()`, and `state` in the answer to `get_item_order_details()`: both from your own
   server, see "Production integration" in the README. Optional.
 

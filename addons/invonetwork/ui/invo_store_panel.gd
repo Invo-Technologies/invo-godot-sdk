@@ -196,7 +196,8 @@ func _build_items() -> void:
 
 
 # note: what to tell the player about the purchase before this one.
-func _confirm_item(item: Dictionary, note: String = "") -> void:
+# hops: how many sales of the server were taken over in a row, without a tap.
+func _confirm_item(item: Dictionary, note: String = "", hops: int = 0) -> void:
 	if Invo.player_email.is_empty():
 		_message.text = "Sign in before making a purchase."
 		return
@@ -250,7 +251,7 @@ func _confirm_item(item: Dictionary, note: String = "") -> void:
 		warn.text = InvoPlayerCopy.CHECKING_PURCHASE
 		buy.disabled = true
 		buy.text = "Checking..."
-		await _ask_and_show(item, sale, buy, warn)
+		await _ask_and_show(item, sale, buy, warn, hops)
 
 
 func _purchase(item: Dictionary, sale: InvoPendingSale, buy: Button, warn: Label) -> void:
@@ -292,20 +293,20 @@ func _purchase(item: Dictionary, sale: InvoPendingSale, buy: Button, warn: Label
 	var end: InvoPendingSale.End = sale.settle(res)
 	if end == InvoPendingSale.End.SOLD:
 		_wallet.notify_wallet_changed()
+	# Your server has another open sale of this item, such as from the player's other
+	# device, and knows that this one was never sold. Go on with that one, at the player's
+	# tap, also when an earlier try of this one had no answer.
+	var taken: bool = _take_over(sale, res)
 	if not is_instance_valid(buy):
+		return
+	if taken:
+		_confirm_item(item)
 		return
 	if end == InvoPendingSale.End.OPEN and res.error != null and res.error.is_duplicate_request():
 		# It is over, but this answer does not say how, such as after a change of email.
 		warn.text = InvoPlayerCopy.CHECKING_PURCHASE
 		await _ask_and_show(item, sale, buy, warn)
 		return
-	if res.error != null and res.error.code == "SALE_OPEN" and end == InvoPendingSale.End.REFUSED:
-		# Your server has an open sale of this item, such as from the player's other
-		# device, and did not send this one. Go on with that one, at the player's tap.
-		var other: Variant = (res.error.body as Dictionary).get("sale")
-		if other is Dictionary and sale.take_over(other):
-			_confirm_item(item)
-			return
 	if end != InvoPendingSale.End.OPEN:
 		await _show_end(end, item, sale, buy, warn, res)
 		return
@@ -323,13 +324,18 @@ func _purchase(item: Dictionary, sale: InvoPendingSale, buy: Button, warn: Label
 
 
 # Asks INVO how the sale ended, and shows it. Sends no purchase.
-func _ask_and_show(item: Dictionary, sale: InvoPendingSale, buy: Button, warn: Label) -> void:
+func _ask_and_show(item: Dictionary, sale: InvoPendingSale, buy: Button, warn: Label, hops: int = 0) -> void:
 	var end: InvoPendingSale.End = InvoPendingSale.End.OPEN
 	var server: InvoSandboxServer = Invo.commerce()
 	if server != null and not sale.is_sending():
 		var asked_at: int = InvoPendingSale.now()
 		var tries: int = sale.tries
-		end = sale.settle_from_order(await server.get_item_order_details("", "", sale.id), asked_at, tries, _no_server())
+		var answer: InvoResult = await server.get_item_order_details("", "", sale.id)
+		end = sale.settle_from_order(answer, asked_at, tries, _no_server())
+		if hops < 3 and _take_over(sale, answer):
+			if is_instance_valid(buy):
+				_confirm_item(item, "", hops + 1)
+			return
 	if end == InvoPendingSale.End.SOLD:
 		_wallet.notify_wallet_changed()
 	if not is_instance_valid(buy):
@@ -339,6 +345,14 @@ func _ask_and_show(item: Dictionary, sale: InvoPendingSale, buy: Button, warn: L
 		return
 	buy.text = "Try Again"
 	buy.disabled = false
+
+
+# SALE_OPEN: the server names the sale to go on with. False: nothing changed.
+func _take_over(sale: InvoPendingSale, answer: InvoResult) -> bool:
+	if answer.ok or answer.error.code != "SALE_OPEN" or not answer.error.body is Dictionary:
+		return false
+	var other: Variant = (answer.error.body as Dictionary).get("sale")
+	return other is Dictionary and sale.take_over(other)
 
 
 func _show_end(end: InvoPendingSale.End, item: Dictionary, sale: InvoPendingSale, buy: Button,
@@ -377,6 +391,9 @@ func _rebuild(sale: InvoPendingSale) -> bool:
 	var answer: InvoResult = await server.get_open_item_sales() if server != null else null
 	if answer == null or not answer.ok or not answer.dict().get("sales") is Array:
 		return false
+	var now: InvoPendingSale = InvoPendingSale.find(Invo.game_id, _environment(), Invo.player_email, sale.item)
+	if now == null or not now.unreadable:
+		return true # done by another screen meanwhile
 	for known: Variant in answer.dict()["sales"]:
 		if known is Dictionary and (known as Dictionary).get("item_id") == sale.item:
 			return sale.take_over(known) # writes over the file

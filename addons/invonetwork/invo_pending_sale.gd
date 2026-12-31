@@ -106,7 +106,7 @@ func is_sending() -> bool:
 ## Call right before each try. Saves the sale as unsure first. False: it could not
 ## be saved, so do NOT send it.
 func start_send() -> bool:
-	if unreadable:
+	if unreadable or _is_of_another_sale():
 		return false
 	var before: Array = [unsure, sent_at, tries]
 	_was_unsure = unsure
@@ -123,7 +123,7 @@ func start_send() -> bool:
 
 
 ## Reads the answer to InvoSandboxServer.purchase_item(). Only a known end removes
-## the sale.
+## the sale. SALE_OPEN from your server is OPEN too: go on with its sale, see take_over().
 func settle(answer: InvoResult) -> End:
 	_sending.erase(id)
 	if answer.ok:
@@ -135,6 +135,9 @@ func settle(answer: InvoResult) -> End:
 	# INVO looks for the ID again before it says this, so no earlier try was sold.
 	if e.status == 400 and body.has("required_amount"):
 		return _over(End.NOT_ENOUGH)
+	# This sale is kept until the other one is saved.
+	if e.code == "SALE_OPEN":
+		return End.OPEN
 	var never_left: bool = e.status == 0 and e.code in ["INVALID_INPUT", "NOT_CONFIGURED"]
 	var has_reason: bool = not e.code.is_empty() or _has_text(body, "message") or _has_text(body, "error")
 	var clear_no: bool = e.status >= 400 and e.status < 500 and has_reason and not body.is_empty() \
@@ -146,7 +149,7 @@ func settle(answer: InvoResult) -> End:
 	# This try was not sold, but the player can try again: as sure as before.
 	if not body.is_empty() and (e.status in [401, 403, 429] or e.is_phone_share_approval_required()):
 		unsure = _was_unsure
-		if not _save():
+		if _is_of_another_sale() or not _save():
 			unsure = true
 	return End.OPEN
 
@@ -188,11 +191,14 @@ func settle_from_order(answer: InvoResult, asked_at: int, tries_then: int, strai
 
 
 ## Goes on with a sale your server knows: {client_request_id, item_id, item_quantity,
-## unit_price}. For a sale of another device, or after a file that can't be read.
+## unit_price}. For SALE_OPEN, which has it in "sale", or after a file that can't be read.
+## False: nothing changed, and this sale is still the saved one.
 func take_over(known: Dictionary) -> bool:
 	var count: Variant = known.get("item_quantity")
 	if known.get("item_id") != item or not _has_text(known, "client_request_id") \
 			or not _has_text(known, "unit_price") or not (count is float or count is int) or count < 1:
+		return false
+	if _is_of_another_sale():
 		return false
 	var before: Array = [id, quantity, price, unsure, sent_at]
 	id = known["client_request_id"]
@@ -226,12 +232,20 @@ func _by_status(status: Variant) -> End:
 
 
 func _over(end: End) -> End:
-	# If this fails, the next tap asks about the same sale. Nothing is charged twice.
+	# A slow answer can come when the file already holds the player's next sale: leave that one.
+	# If removing fails, the next tap asks about the same sale. Nothing is charged twice.
 	for p: String in [path() + ".new", path()]:
-		if FileAccess.file_exists(p):
+		var saved: InvoPendingSale = InvoPendingSale.new()
+		if FileAccess.file_exists(p) and saved._read(p, self) and saved.id == id:
 			DirAccess.remove_absolute(p)
 	unsure = false
 	return end
+
+
+# The file for this item holds a sale with another ID.
+func _is_of_another_sale() -> bool:
+	var saved: InvoPendingSale = InvoPendingSale.new()
+	return FileAccess.file_exists(path()) and saved._read(path(), self) and saved.id != id
 
 
 func _save() -> bool:

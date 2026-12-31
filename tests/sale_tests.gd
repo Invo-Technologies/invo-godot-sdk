@@ -46,6 +46,8 @@ func _run_all() -> void:
 		(_store._wallet as Node).queue_free()
 		await get_tree().process_frame
 	_clean()
+	# A script error ends a test without failing it. Change the number when you add a check.
+	_check(_passed + _failed == 106, "every test ran to its end")
 	print("\n[tests] %d passed, %d failed" % [_passed, _failed])
 	get_tree().quit(0 if _failed == 0 else 1)
 
@@ -356,12 +358,26 @@ func _test_second_device() -> void:
 	await _settled()
 	_check(_sent[1]["client_request_id"] == "first-device" and _charged.size() == 1 and _button_text() == "Purchase Complete",
 			"a tap finishes it: one charge")
-	_script = ["lost", _answer(400, {"error_code": "SALE_OPEN", "message": "m", "sale": {"client_request_id": "x",
+	# The first SALE_OPEN gets lost. The server knows this ID was never sold, so its sale is taken over.
+	_script = ["never", _answer(400, {"error_code": "SALE_OPEN", "message": "m", "sale": {"client_request_id": "x",
 			"item_id": "sword", "item_quantity": 1, "unit_price": "40.00"}})]
 	await _buy(SWORD)
 	await _buy(SWORD)
-	var kept: InvoPendingSale = InvoPendingSale.find("1001", "production", EMAIL, "sword")
-	_check(kept != null and kept.id == _sent[2]["client_request_id"], "an unsure sale of this device is never replaced")
+	var taken: InvoPendingSale = InvoPendingSale.find("1001", "production", EMAIL, "sword")
+	_check(taken != null and taken.id == "x" and taken.unsure and _sent.size() == 4, "the server's sale replaces an unsure one that was never sold")
+	# The same answer to the question, when the screen opens.
+	_order_answer = _answer(400, {"error_code": "SALE_OPEN", "message": "m", "sale": {"client_request_id": "y",
+			"item_id": "sword", "item_quantity": 2, "unit_price": "41.00"}})
+	await _open(SWORD)
+	taken = InvoPendingSale.find("1001", "production", EMAIL, "sword")
+	_check(taken.id == "y" and taken.quantity == 2 and _sent.size() == 4 and _has_label("82 " + _store._wallet.currency_name()),
+			"SALE_OPEN from order-details: that sale is shown, nothing sent")
+	_order_answer = _answer(200, {"state": "unsure"})
+	# An answer that names no sale replaces nothing.
+	_script = [_answer(400, {"error_code": "SALE_OPEN", "message": "m"})]
+	await _buy(SWORD)
+	taken = InvoPendingSale.find("1001", "production", EMAIL, "sword")
+	_check(taken != null and taken.id == "y", "SALE_OPEN without a sale: the own sale stays")
 
 
 func _test_unreadable_production() -> void:
@@ -388,6 +404,29 @@ func _test_unreadable_production() -> void:
 
 
 func _test_store_without_answer() -> void:
+	# A slow answer about one sale leaves the file of the player's next sale alone.
+	var sold: InvoResult = InvoResult.success({"raw": {"state": "sold"}})
+	var old: InvoPendingSale = InvoPendingSale.create("1", "sandbox", "two", "potion", 1, "5.00")
+	old.start_send()
+	old.settle(InvoResult.failure(InvoError.make("lost", "", 0)))
+	var same: InvoPendingSale = InvoPendingSale.find("1", "sandbox", "two", "potion")
+	_check(same.settle_from_order(sold, InvoPendingSale.now(), same.tries) == InvoPendingSale.End.SOLD, "the second screen learns it is sold")
+	var next: InvoPendingSale = InvoPendingSale.create("1", "sandbox", "two", "potion", 1, "5.00")
+	next.start_send()
+	next.settle(InvoResult.failure(InvoError.make("lost", "", 0)))
+	old.settle_from_order(sold, InvoPendingSale.now(), old.tries)
+	_check(_saved_id("two") == next.id, "the old answer leaves the next sale's file alone")
+	old.settle(InvoResult.failure(InvoError.from_response(400, {"message": "m", "required_amount": "5"}, "")))
+	old.settle(InvoResult.failure(InvoError.from_response(401, {"message": "m"}, "")))
+	_check(not old.start_send() and not old.take_over({"client_request_id": "x", "item_id": "potion", "item_quantity": 1, "unit_price": "5.00"})
+			and _saved_id("two") == next.id, "nothing else of the old sale changes it either")
+	# The server's sale can't be saved: the own sale stays.
+	DirAccess.make_dir_absolute(next.path() + ".new")
+	_check(next.settle(InvoResult.failure(InvoError.from_response(400, {"error_code": "SALE_OPEN", "message": "m"}, ""))) == InvoPendingSale.End.OPEN
+			and not next.take_over({"client_request_id": "x", "item_id": "potion", "item_quantity": 1, "unit_price": "5.00"})
+			and _saved_id("two") == next.id and next.unsure, "can't save the other sale: the own one stays")
+	DirAccess.remove_absolute(next.path() + ".new")
+	next.settle_from_order(sold, InvoPendingSale.now(), next.tries)
 	# A slow "not sold" about the time before the last try says nothing about that try,
 	# also within one second.
 	var late: InvoPendingSale = InvoPendingSale.create("1", "sandbox", "late", "potion", 1, "5.00")
@@ -551,6 +590,11 @@ func _ids() -> Dictionary:
 	for body: Dictionary in _sent:
 		ids[body["client_request_id"]] = true
 	return ids
+
+
+func _saved_id(player: String) -> String:
+	var sale: InvoPendingSale = InvoPendingSale.find("1", "sandbox", player, "potion")
+	return sale.id if sale != null else ""
 
 
 func _files(ending: String = "") -> Array[String]:

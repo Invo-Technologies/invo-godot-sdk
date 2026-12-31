@@ -143,7 +143,7 @@ In production the game holds only a player token. Phone approvals (begin, poll, 
 - **Lost answers** (from 0.6.1): the store also asks that server two things. Without them it still never charges twice, but it can't find out by itself that a sale never happened, or go on after a damaged file.
   - `GET /api/item-purchases/order-details?client_request_id=...` answers `{"state": "sold" | "over" | "unsure" | "not_sold"}`. Say `not_sold` only when INVO answers 404 "Order not found" for that ID with the same app's key, and your own last try is at least 15 minutes old by your own clock. INVO's answer passed on unchanged works too, but a 404 never ends a sale.
   - `GET /api/open-sales` answers `{"sales": [{"client_request_id", "item_id", "item_quantity", "unit_price"}]}` for the player of the session: the sales without a clear end. INVO has no such route.
-  - When you refuse a purchase because the player has an open sale of that item, answer 400 with `error_code` `SALE_OPEN` and that sale in `sale`. The store then goes on with it.
+  - When you refuse a purchase because the player has an open sale of that item, answer 400 with `error_code` `SALE_OPEN` and that sale in `sale`. The store then drops its own sale and goes on with that one. So answer `SALE_OPEN` only for a request ID that INVO can't have sold, save that you refused it before you answer, and give the same ID the same answer every time, here and for `order-details`.
   - Charge a request ID you know at the price you recorded for it, not at today's.
 - **Checkout session endpoint** (`invonetwork/config/checkout_session_endpoint`): takes `{player_email, usd_amount}` and returns `{checkout_url}` for real-money top-ups.
 
