@@ -69,7 +69,7 @@ INVO can have taken the coins although your game got no answer. The same `client
 
 - One request ID for one sale, saved (in `user://`) before the call, with its quantity and price. If it can't be saved, nothing is sent.
 - Send only when the player taps Buy, never at start or when a screen opens. Opening the screen only asks how the sale ended.
-- The player can leave before the answer comes. Pass `seen = false` to `settle()` then: a sold sale stays saved, and the next opening of the item has to say "sold" before it offers Buy. After "sold", keep Buy off until the item is opened again.
+- The player can leave before the answer comes, or before reading it. So pass `seen = false` to `settle()`: a sold sale then stays saved. Keep your "bought" message up until the player closes it, and call `sale.mark_seen()` then, and only then. Until that call the next opening of the item has to say "sold" before it offers Buy. After "sold", keep Buy off until the item is opened again.
 - A `409` is not "bought". Only `DUPLICATE_REQUEST` with `original_status` `completed` is; `refunded`, `cancelled` and `failed` are over; anything else keeps the sale open. `is_duplicate_request()` now goes by the code only.
 - Never hand out the item for any of this. Your server does that on the `item.purchased` webhook, once per `order_id`.
 - The wallet's store knows the player only by email, and finds a saved sale by that. If a player's email changes while a sale is open, the store no longer finds it and could sell the item again. In your own code pass your game's own player ID to `InvoPendingSale` instead of the email, because it never changes.

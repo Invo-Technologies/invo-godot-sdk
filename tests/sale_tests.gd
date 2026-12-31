@@ -36,7 +36,7 @@ func _ready() -> void:
 func _run_all() -> void:
 	await get_tree().process_frame
 	ProjectSettings.set_setting("invonetwork/sandbox_only/game_secret", "made-up-for-tests")
-	for test: Callable in [_test_lost_then_bought, _test_reopened, _test_restart, _test_in_flight, _test_sold_unseen, _test_price_changed,
+	for test: Callable in [_test_lost_then_bought, _test_reopened, _test_restart, _test_in_flight, _test_sold_unseen, _test_own_screen, _test_price_changed,
 			_test_two_refusals, _test_not_enough, _test_refused_first, _test_not_an_answer, _test_statuses,
 			_test_no_status, _test_no_code, _test_never_sold, _test_two_items, _test_two_players,
 			_test_not_saved, _test_unreadable, _test_what_is_saved, _test_production, _test_second_device,
@@ -47,7 +47,7 @@ func _run_all() -> void:
 		await get_tree().process_frame
 	_clean()
 	# A script error ends a test without failing it. Change the number when you add a check.
-	_check(_passed + _failed == 126, "every test ran to its end")
+	_check(_passed + _failed == 159, "every test ran to its end")
 	print("\n[tests] %d passed, %d failed" % [_passed, _failed])
 	get_tree().quit(0 if _failed == 0 else 1)
 
@@ -61,8 +61,10 @@ func _test_lost_then_bought() -> void:
 	_check(_sent.size() == 1, "a purchase is sent once per tap, never again by itself")
 	_button().pressed.emit()
 	await _settled()
-	_check(_ids().size() == 1 and _charged.size() == 1 and _button_text() == "Purchase Complete", "try again: the same ID, one charge")
-	_check(_files().is_empty(), "sold: nothing stays saved")
+	_check(_ids().size() == 1 and _charged.size() == 1 and _is_sold(), "try again: the same ID, one charge")
+	_check(_files().size() == 1 and _buttons() == ["Done"], "sold: saved until Done, the only button")
+	await _done()
+	_check(_files().is_empty(), "after Done nothing stays saved")
 	await _buy(SWORD)
 	_check(_ids().size() == 2 and _charged.size() == 2, "the next purchase has its own ID")
 
@@ -79,7 +81,7 @@ func _test_reopened() -> void:
 	_script = ["lost"]
 	await _buy(POTION)
 	await _open(POTION)
-	_check(_button_text() == "Purchase Complete" and _charged.size() == 2 and _files().is_empty(),
+	_check(_is_sold() and _charged.size() == 2 and _sent.size() == 3,
 			"reopened after a lost answer: shown as bought without sending")
 
 
@@ -110,44 +112,73 @@ func _test_in_flight() -> void:
 	_check(_ids().size() == 1 and _charged.size() == 1, "the second screen still has the ID of the sale it shows")
 
 
-# The player taps Buy and leaves. The sale ends as sold with nobody looking. The next
-# opening has to say so first: a player who saw no result taps again.
+# Only Done counts as seen. After anything else the next opening says "sold" first, with no Buy.
 func _test_sold_unseen() -> void:
-	for how: String in ["cancelled", "wallet closed", "other page", "question", "restart"]:
-		await _start("sandbox")
-		var shown: String = "sold unseen (%s): " % how
-		if how == "question":
-			_script = ["lost"]
+	for how: String in ["sheet closed", "wallet closed", "tab changed", "wallet freed", "scene changed", "question"]:
+		for late: bool in [false, true]: # before the answer, or while the message is there
+			await _start("sandbox")
+			var shown: String = "sold unseen (%s%s): " % [how, ", after the message came" if late else ""]
+			if how == "question":
+				_script = ["lost"]
+				await _buy(SWORD)
+				_order_answer = "slow"
+			else:
+				_script = ["slow"]
+			_store._confirm_item(SWORD)
+			if how != "question":
+				_button().pressed.emit()
+			await get_tree().create_timer(1.8 if late else 0.1).timeout
+			_check(_is_sold() == late, shown + "the message stays")
+			_leave(how)
+			await get_tree().create_timer(0.8).timeout
+			_order_answer = null
+			if how in ["wallet freed", "scene changed"]:
+				await _new_wallet()
+			_store._wallet.open("Store")
+			await _open(SWORD)
+			_check(_is_sold() and _charged.size() == 1, shown + "the next opening says so, with no Buy")
+			await _done()
+			_check(_files().is_empty(), shown + "Done ends it")
 			await _buy(SWORD)
-			_order_answer = "slow"
-			_store._confirm_item(SWORD)
-		else:
-			_script = ["slow"]
-			_store._confirm_item(SWORD)
-			_button().pressed.emit()
-		await get_tree().process_frame
-		if how == "wallet closed":
-			_store._wallet.close()
-		elif how == "other page":
-			_store._wallet.show_panel("Send")
-		else:
+			_check(_is_sold() and _charged.size() == 2, shown + "after that the player can buy another one")
+
+
+func _leave(how: String) -> void:
+	var wallet: InvoWallet = _store._wallet
+	match how:
+		"wallet closed":
+			wallet.close()
+		"tab changed":
+			wallet.show_panel("Send")
+		"wallet freed":
+			wallet.free()
+		"scene changed":
+			wallet.queue_free()
+		_:
 			_store._confirm.queue_free()
-		await get_tree().create_timer(0.8).timeout
-		_check(_charged.size() == 1, shown + "it was charged")
-		_order_answer = null
-		if how == "restart":
-			await _new_wallet()
-		_store._wallet.open("Store")
-		await get_tree().create_timer(1.4).timeout
-		await _open(SWORD)
-		_check(_button_text() == "Purchase Complete", shown + "the next opening says so, and has no Buy")
-		if _button() != null:
-			_button().pressed.emit()
-		await _settled()
-		_check(_charged.size() == 1, shown + "a tap there does not charge again")
-		await get_tree().create_timer(1.4).timeout
-		await _buy(SWORD)
-		_check(_charged.size() == 2, shown + "after that the player can buy another one")
+
+
+# A screen of the studio's own that never says anything: sold counts as seen.
+func _test_own_screen() -> void:
+	var ids: Array[String] = []
+	for i: int in 2:
+		var sale: InvoPendingSale = InvoPendingSale.find("1001", "sandbox", EMAIL, "sword")
+		if sale == null:
+			sale = InvoPendingSale.create("1001", "sandbox", EMAIL, "sword", 1, "50.00")
+		sale.start_send()
+		sale.settle(await Invo.commerce().purchase_item(sale.id, EMAIL, "P", "sword", "Sword", 1, "50.00", "50.00"))
+		ids.append(sale.id)
+	_check(ids[0] != ids[1] and _charged.size() == 2, "two purchases in a row with nobody listening: two IDs, two charges")
+	# With seen = false it waits for mark_seen(), which leaves the player's next sale alone.
+	var kept: InvoPendingSale = InvoPendingSale.create("1001", "sandbox", EMAIL, "sword", 1, "50.00")
+	kept.start_send()
+	var end: InvoPendingSale.End = kept.settle(await Invo.commerce().purchase_item(kept.id, EMAIL, "P", "sword", "Sword", 1, "50.00", "50.00"), false)
+	_check(end == InvoPendingSale.End.SOLD and _files().size() == 1, "seen = false: sold, and still saved")
+	kept.mark_seen()
+	_check(_files().is_empty(), "mark_seen ends it")
+	InvoPendingSale.create("1001", "sandbox", EMAIL, "sword", 1, "50.00").start_send()
+	kept.mark_seen()
+	_check(_files().size() == 1, "a second mark_seen leaves the next sale alone")
 
 
 func _test_price_changed() -> void:
@@ -230,7 +261,7 @@ func _test_statuses() -> void:
 		_check(_sent[-1]["client_request_id"] == id, "%s: the same ID" % status)
 		match status:
 			"completed":
-				_check(_files().is_empty() and _button_text() == "Purchase Complete"
+				_check(_is_sold()
 						and _label() == "This purchase already went through.", "completed: shown as bought")
 			"refunded", "cancelled", "failed":
 				_check(_files().is_empty() and _button_text() == "Buy" and _label().contains("new purchase"), "%s: over, and says so" % status)
@@ -247,7 +278,7 @@ func _test_no_status() -> void:
 	_order_answer = null
 	_button().pressed.emit()
 	await _settled()
-	_check(_button_text() == "Purchase Complete" and _files().is_empty(), "409 without a status: the order says how it ended")
+	_check(_is_sold(), "409 without a status: the order says how it ended")
 	for more: Dictionary in [{}, {"original_status": null}, {"original_status": ""}, {"original_status": 7}]:
 		_order_answer = {"network_error": true}
 		_script = [_answer(409, {"error_code": "DUPLICATE_REQUEST", "message": "m"}.merged(more))]
@@ -303,6 +334,7 @@ func _test_two_items() -> void:
 	_check(_sent[0]["client_request_id"] == _sent[2]["client_request_id"] and _sent[2]["item_id"] == "sword"
 			and _sent[1]["client_request_id"] == _sent[3]["client_request_id"] and _sent[3]["item_id"] == "potion",
 			"each goes on with its own ID")
+	await _done()
 	_check(_charged.size() == 2 and _files().is_empty(), "two items, two charges")
 
 
@@ -316,6 +348,7 @@ func _test_two_players() -> void:
 	await get_tree().process_frame
 	_check(_sent.size() == 1 and _button_text() == "Buy", "another player signed in: the open screen sends nothing")
 	await _buy(SWORD)
+	await _done()
 	_check(_ids().size() == 2 and _files().size() == 1, "another player has a sale of their own")
 	Invo.set_active_player(" player@example.COM ", "", "P")
 	await _buy(SWORD)
@@ -343,6 +376,7 @@ func _test_unreadable() -> void:
 	var sale: InvoPendingSale = InvoPendingSale.find("1001", "sandbox", EMAIL, "sword")
 	_check(sale != null and sale.unreadable and not sale.start_send(), "a file that can't be read is not 'no open sale'")
 	await _buy(SWORD)
+	await _done()
 	_check(_charged.size() == 1 and _files(".json").is_empty() and _files().size() == 1,
 			"sandbox mode without a server: moved aside, and goes on")
 	# Windows can stop between removing the old file and naming the new one.
@@ -378,12 +412,12 @@ func _test_production() -> void:
 	_order_answer = _answer(200, {"state": "not_sold"})
 	await _open(SWORD)
 	_check(_files().is_empty() and _sent.size() == 1 and _button_text() == "Buy", "the server says not_sold: over, nothing sent")
-	for pair: Array in [["sold", "Purchase Complete"], ["over", "Buy"]]:
+	for pair: Array in [["sold", "Done"], ["over", "Buy"]]:
 		_script = ["lost"]
 		await _buy(SWORD)
 		_order_answer = _answer(200, {"state": pair[0], "order_id": "o"})
 		await _open(SWORD)
-		_check(_files().is_empty() and _button_text() == pair[1], "the server says %s" % pair[0])
+		_check(_files().size() == (1 if pair[0] == "sold" else 0) and _button_text() == pair[1], "the server says %s" % pair[0])
 
 
 func _test_second_device() -> void:
@@ -396,7 +430,7 @@ func _test_second_device() -> void:
 	_check(_sent.size() == 1 and _has_label("40 " + _store._wallet.currency_name()), "the open sale of another device is shown, not sent")
 	_button().pressed.emit()
 	await _settled()
-	_check(_sent[1]["client_request_id"] == "first-device" and _charged.size() == 1 and _button_text() == "Purchase Complete",
+	_check(_sent[1]["client_request_id"] == "first-device" and _charged.size() == 1 and _is_sold(),
 			"a tap finishes it: one charge")
 	# The first SALE_OPEN gets lost. The server knows this ID was never sold, so its sale is taken over.
 	_script = ["never", _answer(400, {"error_code": "SALE_OPEN", "message": "m", "sale": {"client_request_id": "x",
@@ -587,9 +621,11 @@ func _open(item: Dictionary) -> void:
 	await _settled()
 
 
+# A player who reads "Purchase Complete" presses Done before buying more.
 func _buy(item: Dictionary) -> void:
+	await _done()
 	await _open(item)
-	if _button() == null or _button().text == "Purchase Complete":
+	if _button() == null or _is_sold():
 		return
 	_button().pressed.emit()
 	await _settled()
@@ -599,16 +635,31 @@ func _buy(item: Dictionary) -> void:
 func _settled() -> void:
 	for i: int in 300:
 		await get_tree().process_frame
-		if _button() == null or not _button().disabled or _button().text == "Purchase Complete":
+		if _button() == null or not _button().disabled:
 			return
 		await get_tree().create_timer(0.02).timeout
+
+
+func _is_sold() -> bool:
+	return _button_text() == "Done" and _has_label("Purchase Complete")
+
+
+func _done() -> void:
+	if _is_sold():
+		_button().pressed.emit()
+		await get_tree().process_frame
+
+
+func _buttons() -> Array:
+	return _store._confirm.find_children("*", "Button", true, false).filter(func(b: Node) -> bool: return (b as Button).visible) \
+			.map(func(b: Node) -> String: return (b as Button).text)
 
 
 func _button() -> Button:
 	if not is_instance_valid(_store._confirm) or _store._confirm.is_queued_for_deletion():
 		return null
 	for b: Node in _store._confirm.find_children("*", "Button", true, false):
-		if (b as Button).theme_type_variation == "InvoPrimaryButton":
+		if (b as Button).visible and (b as Button).theme_type_variation == "InvoPrimaryButton":
 			return b
 	return null
 

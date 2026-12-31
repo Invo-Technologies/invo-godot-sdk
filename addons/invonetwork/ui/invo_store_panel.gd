@@ -12,6 +12,8 @@ var _items: GridContainer
 var _items_page: VBoxContainer
 var _message: Label
 var _confirm: PanelContainer
+var _title: Label # of _confirm
+var _final: Label
 var _loaded: bool = false
 
 
@@ -219,7 +221,8 @@ func _confirm_item(item: Dictionary, note: String = "", hops: int = 0) -> void:
 	_confirm = InvoUi.card("InvoCardRaised")
 	var col: VBoxContainer = InvoUi.vbox(InvoUiTheme.UNIT)
 	_confirm.add_child(col)
-	col.add_child(InvoUi.label("Confirm purchase", "InvoHeading"))
+	_title = InvoUi.label("Confirm purchase", "InvoHeading")
+	col.add_child(_title)
 	for pair: Array in [["Item", str(item.get("name", ""))],
 			["Quantity", str(sale.quantity)],
 			["Price", "%s %s" % [InvoUi.amount(_total(sale)), _wallet.currency_name()]],
@@ -231,7 +234,8 @@ func _confirm_item(item: Dictionary, note: String = "", hops: int = 0) -> void:
 		r.add_child(InvoUi.label(str(pair[1]), "InvoBodyStrong"))
 		col.add_child(r)
 	col.add_child(InvoUi.label("Paid from your in-game balance.", "InvoCaption"))
-	col.add_child(InvoUi.label("This can't be undone.", "InvoCaption"))
+	_final = InvoUi.label("This can't be undone.", "InvoCaption")
+	col.add_child(_final)
 	var warn: Label = InvoUi.label(note, "InvoDanger", true)
 	col.add_child(warn)
 	var buttons: HBoxContainer = InvoUi.hbox()
@@ -290,7 +294,7 @@ func _purchase(item: Dictionary, sale: InvoPendingSale, buy: Button, warn: Label
 			sale.item, str(item.get("name", "")), sale.quantity, sale.price, _total(sale),
 			Invo.player_phone, str(item.get("description", "")), str(item.get("category", "")))
 	# Also when the sheet was closed meanwhile: the end is known now.
-	var end: InvoPendingSale.End = sale.settle(res, _is_seen(buy))
+	var end: InvoPendingSale.End = sale.settle(res, false) # sold: stays saved until the player presses Done
 	if end == InvoPendingSale.End.SOLD:
 		_wallet.notify_wallet_changed()
 	# Your server has another open sale of this item, such as from the player's other
@@ -327,11 +331,12 @@ func _purchase(item: Dictionary, sale: InvoPendingSale, buy: Button, warn: Label
 func _ask_and_show(item: Dictionary, sale: InvoPendingSale, buy: Button, warn: Label, hops: int = 0) -> void:
 	var end: InvoPendingSale.End = InvoPendingSale.End.OPEN
 	var server: InvoSandboxServer = Invo.commerce()
-	if server != null and not sale.is_sending():
+	# Also while a try still runs: its screen may be gone, and the answer with it.
+	if server != null:
 		var asked_at: int = InvoPendingSale.now()
 		var tries: int = sale.tries
 		var answer: InvoResult = await server.get_item_order_details("", "", sale.id)
-		end = sale.settle_from_order(answer, asked_at, tries, _no_server(), _is_seen(buy))
+		end = sale.settle_from_order(answer, asked_at, tries, _no_server(), false)
 		if hops < 3 and _take_over(sale, answer):
 			if is_instance_valid(buy):
 				_confirm_item(item, "", hops + 1)
@@ -347,18 +352,6 @@ func _ask_and_show(item: Dictionary, sale: InvoPendingSale, buy: Button, warn: L
 	buy.disabled = false
 
 
-# The confirm sheet is still there, and on the screen.
-static func _is_seen(buy: Variant) -> bool:
-	if not is_instance_valid(buy) or not (buy as Button).is_visible_in_tree():
-		return false
-	var node: Node = buy
-	while node != null:
-		if node.is_queued_for_deletion():
-			return false
-		node = node.get_parent()
-	return true
-
-
 # SALE_OPEN: the server names the sale to go on with. False: nothing changed.
 func _take_over(sale: InvoPendingSale, answer: InvoResult) -> bool:
 	if answer.ok or answer.error.code != "SALE_OPEN" or not answer.error.body is Dictionary:
@@ -371,13 +364,22 @@ func _show_end(end: InvoPendingSale.End, item: Dictionary, sale: InvoPendingSale
 		warn: Label, res: InvoResult = null) -> void:
 	match end:
 		InvoPendingSale.End.SOLD:
-			buy.disabled = true
-			buy.text = "Purchase Complete"
+			# It stays until the player presses Done, and only that ends the saved sale. Gone in
+			# any other way, nobody may have read it: the item's next opening says it again,
+			# because a player who saw no result taps Buy again and would pay twice.
 			warn.text = "" if res != null and res.ok else "This purchase already went through."
+			_title.text = "Purchase Complete"
+			_final.hide()
+			var buttons: Node = buy.get_parent()
+			for old: Node in buttons.get_children():
+				(old as Button).disabled = true
+				(old as Button).hide()
 			var sheet: PanelContainer = _confirm
-			await get_tree().create_timer(1.2).timeout
-			if is_instance_valid(sheet):
-				sheet.queue_free()
+			var done: Button = InvoUi.button("Done", "InvoPrimaryButton", func() -> void:
+				sale.mark_seen()
+				sheet.queue_free())
+			done.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			buttons.add_child(done)
 		InvoPendingSale.End.UNDONE:
 			_wallet.notify_wallet_changed()
 			_confirm_item(item, "Your earlier purchase was cancelled or refunded. Buying now is a new purchase.")

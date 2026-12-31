@@ -61,8 +61,9 @@ func _test_store(w: InvoWallet) -> void:
 	var buy: Button = _find_button(store._confirm, "Buy")
 	_check(buy != null, "confirm sheet has a Buy button")
 	buy.pressed.emit()
-	await _until(func() -> bool: return buy.text == "Purchase Complete", 5.0)
-	_check(buy.text == "Purchase Complete", "item purchase completes")
+	await _until(func() -> bool: return _find_button(store._confirm, "Done") != null, 5.0)
+	_check(_find_button(store._confirm, "Done") != null and _find_label(store._confirm, "Purchase Complete"), "item purchase completes")
+	_find_button(store._confirm, "Done").pressed.emit()
 
 
 func _test_send(w: InvoWallet) -> void:
@@ -90,6 +91,7 @@ func _test_collect(w: InvoWallet) -> void:
 	_find_button(collect._list, "Collect").pressed.emit()
 	await _until(func() -> bool: return collect._message.text == "Added to your balance.", 30.0)
 	_check(collect._message.text == "Added to your balance.", "collect approves and credits")
+	await get_tree().process_frame # the old cards go at the end of the frame
 	_check(_count_buttons(collect._list, "Collect") == before - 1, "collected item leaves the list")
 
 

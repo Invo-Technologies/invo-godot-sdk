@@ -124,8 +124,9 @@ func start_send() -> bool:
 
 ## Reads the answer to InvoSandboxServer.purchase_item(). Only a known end removes
 ## the sale. SALE_OPEN from your server is OPEN too: go on with its sale, see take_over().
-## seen = false: the player has left the screen, so nobody will see the result. A sold sale then
-## stays saved, and the next opening of the item says "sold" before it offers Buy again.
+## seen = false: a sold sale stays saved until you call mark_seen(), and the next opening of the
+## item says "sold" before it offers Buy again. Best for every screen: a player can leave, or
+## the game can stop, before anyone has read the result.
 func settle(answer: InvoResult, seen: bool = true) -> End:
 	_sending.erase(id)
 	if answer.ok:
@@ -191,6 +192,12 @@ func settle_from_order(answer: InvoResult, asked_at: int, tries_then: int, strai
 			or saved.sent_at > asked_at or is_sending():
 		return End.OPEN
 	return _over(End.NEVER_SOLD)
+
+
+## Call when the player closes your "bought" message, and only then: not when its screen was
+## closed, hidden or freed. Keep that message up until then. Removes only this sale.
+func mark_seen() -> void:
+	_over(End.SOLD)
 
 
 ## Goes on with a sale your server knows: {client_request_id, item_id, item_quantity,
