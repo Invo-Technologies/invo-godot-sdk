@@ -2,7 +2,7 @@
 
 All notable changes to the INVO Godot SDK. Versioning follows [SemVer](https://semver.org/); the API surface tracks the INVO backend and mirrors the [web (npm)](https://www.npmjs.com/package/@invonetwork/web-sdk) and [Python (PyPI)](https://pypi.org/project/invonetwork/) SDKs (currently v2.4.1 parity).
 
-## [0.6.1] - unreleased
+## [0.6.1] - 2026-12-30
 
 A player could be charged twice for one item when the answer to the purchase got lost.
 
@@ -31,7 +31,8 @@ A player could be charged twice for one item when the answer to the purchase got
 - The store takes over the open sale that your server names with `SALE_OPEN`, in the answer to a purchase
   or to `order-details`. If that sale can't be saved, the store keeps its own.
 - `get_open_item_sales()`, and `state` in the answer to `get_item_order_details()`: both from your own
-  server, see "Production integration" in the README. Optional.
+  server, see "Production integration" in the README. Recommended: they cover a changed email, a second device
+  and a lost file.
 
 ## [0.6.0] - 2026-12-18
 
