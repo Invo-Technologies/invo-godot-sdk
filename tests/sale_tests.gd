@@ -49,7 +49,11 @@ func _run_all() -> void:
 	# A script error ends a test without failing it. Change the number when you add a check.
 	_check(_passed + _failed == 159, "every test ran to its end")
 	print("\n[tests] %d passed, %d failed" % [_passed, _failed])
-	get_tree().quit(0 if _failed == 0 else 1)
+	if _failed > 0:
+		get_tree().quit(1)
+		return
+	# Then two players on one device. That scene ends the run.
+	get_tree().change_scene_to_file("res://tests/player_tests.tscn")
 
 
 # ---- The tests

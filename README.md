@@ -193,7 +193,8 @@ godot --headless --script res://tests/run_tests.gd   # core
 godot --headless --script res://tests/api_tests.gd   # wallet API calls
 godot --headless --script res://tests/qr_tests.gd    # QR encoder
 godot --headless res://tests/ui_tests.tscn           # wallet window, end to end on the mock, then sale_tests
-godot --headless res://tests/sale_tests.tscn         # item sales whose answer is lost
+godot --headless res://tests/sale_tests.tscn         # item sales whose answer is lost, then player_tests
+godot --headless res://tests/player_tests.tscn       # two players on one device
 ```
 
 ## Status / roadmap
