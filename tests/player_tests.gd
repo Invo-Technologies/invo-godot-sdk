@@ -45,9 +45,10 @@ func _test_balance(b_signs_in: Callable) -> void:
 
 
 func _test_token(b_signs_in: Callable) -> void:
+	# As in most games: it asks for the player who is signed in when it answers.
 	Invo.set_token_provider(func() -> String:
 		await _wait(0.2)
-		return "token-a2")
+		return "token-%s2" % Invo.player_email[0])
 	var client: InvoPlayerClient = Invo.client()
 	var expired: Dictionary = _answer(401, {"error": "expired", "code": "SDK_TOKEN_EXPIRED"})
 	_say["approve a"] = [expired]
@@ -61,8 +62,8 @@ func _test_token(b_signs_in: Callable) -> void:
 	await _wait(0.05)
 	b_signs_in.call()
 	await _until(func() -> bool: return got.size() == 2)
-	_check(not "approve b" in _asked, "a refused call of A is not repeated for B")
-	_check(client.token() == "token-b", "A's new token does not replace B's")
+	_check(not "approve b" in _asked, "a refused call of A is not repeated with B's token")
+	_check(client.token() == "token-b", "a new token asked for by A does not replace B's")
 	_check(got.size() == 2 and got.all(func(r: InvoResult) -> bool: return not r.ok and r.error.code == "SDK_PLAYER_CHANGED"),
 			"both calls of A fail with SDK_PLAYER_CHANGED")
 
