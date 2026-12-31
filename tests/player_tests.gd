@@ -22,13 +22,13 @@ func _ready() -> void:
 	Invo.balance_updated.connect(func(b: Dictionary) -> void:
 		if Invo.player_email.begins_with("b"):
 			_balances.append(InvoWallet.balance_text(b)))
-	for test: Callable in [_test_balance, _test_token, _test_login, _test_purchase, _test_checkout, _test_collect, _test_send, _test_phone]:
+	for test: Callable in [_test_balance, _test_token, _test_login, _test_login_order, _test_login_ended, _test_purchase, _test_checkout, _test_collect, _test_send, _test_phone]:
 		# The player's email first or their token first: games do both.
 		for token_first: bool in [false, true]:
 			await _start()
 			await test.call(func() -> void: _sign_in("b", token_first))
 	_wallet.queue_free()
-	_check(_passed + _failed == 50, "every test ran to its end")
+	_check(_passed + _failed == 54, "every test ran to its end")
 	print("\n[tests] %d passed, %d failed" % [_passed, _failed])
 	get_tree().quit(0 if _failed == 0 else 1)
 
@@ -79,6 +79,27 @@ func _test_login(_b_signs_in: Callable) -> void:
 	await _until(func() -> bool: return not got.is_empty())
 	_check(Invo.client().token() == "token-b", "a slow login of A does not replace B's")
 	_check(not got.is_empty() and not got[0].ok, "and says that it failed")
+
+
+func _test_login_order(_b_signs_in: Callable) -> void:
+	_slow["token a"] = 0.1
+	_slow["token b"] = 0.3
+	var got: Array[InvoResult] = []
+	for who: String in ["a", "b"]:
+		var login: Callable = func() -> void: got.append(await Invo.login_via_backend({"session": who}))
+		login.call()
+	await _until(func() -> bool: return got.size() == 2)
+	_check(Invo.client().token() == "token-b" and got.all(func(r: InvoResult) -> bool: return r.ok),
+			"the last login counts, also when the one before it is answered first")
+
+
+func _test_login_ended(b_signs_in: Callable) -> void:
+	await Invo.login_via_backend({"session": "a"})
+	b_signs_in.call()
+	_asked.clear()
+	_say["pending b"] = [_answer(401, {"error": "expired", "code": "SDK_TOKEN_EXPIRED"})]
+	await Invo.client().get_pending_actions()
+	_check(Invo.client().token() == "token-b" and not "token a" in _asked, "B's ended token is not renewed with A's login")
 
 
 func _test_purchase(b_signs_in: Callable) -> void:

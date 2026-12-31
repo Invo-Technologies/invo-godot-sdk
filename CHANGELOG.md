@@ -15,7 +15,8 @@ one player can sign in on a device. Nothing was renamed or removed.
 - A call that INVO refused for an ended player token was repeated with the token of the player who had signed in
   since. It now fails with `SDK_PLAYER_CHANGED`. The same for a pending list that arrives too late.
 - A new token, `login_via_backend()` or `login_sandbox()` of the earlier player that arrives late no longer replaces the
-  next player's token.
+  next player's token. Of two logins under way, the one started last counts. After `login_via_backend()`, the next
+  player's ended token is no longer renewed with the earlier player's login.
 - `open_checkout()` opens no page when another player signed in while it waited.
 - The wallet's pages start again for the next player: the confirm screen and "Purchase Complete", the amount, phone
   number and transaction in Send and Transfer, the list in Collect, and a running phone approval. A purchase on its way
