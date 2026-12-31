@@ -68,6 +68,7 @@ var _provider_in_doubt: bool = false # the player changed since then
 # A sign-in is two calls, set_player_token() and set_active_player(), in either order.
 var _token_came_first: bool = false # and set_active_player() was not called since
 var _player_came_first: bool = false # and set_player_token() was not called since
+var _token_email: String = "" # whose token it is, as far as known
 var _token_is_old: bool = false # the player changed, and their own token is not set yet
 
 var _http: InvoHttp
@@ -145,6 +146,8 @@ func _store_token(token: String, identity_id: String, login: int) -> void:
 	_login_done = login
 	_client.set_token(token)
 	_logins += 1
+	if _player_came_first:
+		_token_email = player_email.to_lower()
 	_token_came_first = not _player_came_first
 	_player_came_first = false
 	_token_is_old = false
@@ -202,6 +205,8 @@ func login_via_backend(payload: Dictionary = {}, endpoint_override: String = "")
 func fetch_balance() -> InvoResult:
 	var res: InvoResult = InvoPlayerClient._player_changed()
 	for attempt: int in 3:
+		if _token_is_old: # it would be the earlier player's balance
+			return res
 		var logins: int = _logins
 		res = await _client.get_balance()
 		if res.ok and logins == _logins:
@@ -220,7 +225,7 @@ func fetch_balance() -> InvoResult:
 ## once after login. login_sandbox() sets the email for you.
 ## When this is another player than before, calls of the earlier one that still wait fail with
 ## SDK_PLAYER_CHANGED or are not repeated, and active_player_changed is emitted. Set the new
-## player's token right before or right after this call.
+## player's token right before or right after this call: until then fetch_balance() fails.
 func set_active_player(email: String, phone: String = "", display_name: String = "") -> void:
 	var before: String = player_email.to_lower()
 	player_email = email.strip_edges()
@@ -229,8 +234,10 @@ func set_active_player(email: String, phone: String = "", display_name: String =
 	var changed: bool = player_email.to_lower() != before
 	_player_came_first = not _token_came_first
 	_token_came_first = false
+	if not _player_came_first:
+		_token_email = player_email.to_lower()
 	if changed:
-		_token_is_old = _player_came_first and not _mock_enabled
+		_token_is_old = player_email.to_lower() != _token_email and not _mock_enabled
 	if not changed:
 		return
 	if not before.is_empty() and _client != null:

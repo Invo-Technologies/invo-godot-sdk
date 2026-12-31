@@ -10,7 +10,7 @@ one player can sign in on a device. Nothing was renamed or removed.
 ### Fixed
 - **The balance of the earlier player was shown to the next.** An answer that was on its way during
   `Invo.set_active_player()` was broadcast through `balance_updated` as the new player's. `fetch_balance()` now drops
-  it and asks again. The wallet shows "-" until the new balance is known.
+  it and asks again. It fails with `SDK_PLAYER_CHANGED` while the new player's own token is not set. The wallet shows "-" until the new balance is known.
 - **A phone change of the earlier player gave the next one their phone number and player token** in the SDK.
 - A call that INVO refused for an ended player token was repeated with the token of the player who had signed in
   since. It now fails with `SDK_PLAYER_CHANGED`. The same for a pending list that arrives too late.

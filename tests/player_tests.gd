@@ -28,7 +28,7 @@ func _ready() -> void:
 			await _start()
 			await test.call(func() -> void: _sign_in("b", token_first))
 	_wallet.queue_free()
-	_check(_passed + _failed == 54, "every test ran to its end")
+	_check(_passed + _failed == 56, "every test ran to its end")
 	print("\n[tests] %d passed, %d failed" % [_passed, _failed])
 	get_tree().quit(0 if _failed == 0 else 1)
 
@@ -43,6 +43,12 @@ func _test_balance(b_signs_in: Callable) -> void:
 	await _wait(0.8)
 	_check(_balance() == "Balance 5 Gems", "B sees their own balance")
 	_check(not "900 Gems" in _balances, "A's late balance is not broadcast as B's")
+	Invo.set_active_player("a@example.com")
+	var early: InvoResult = await Invo.fetch_balance() # A's own token is not set yet
+	Invo.set_active_player("b@example.com")
+	var again: InvoResult = await Invo.fetch_balance()
+	_check(not early.ok and early.error.code == "SDK_PLAYER_CHANGED" and again.ok,
+			"no balance with the other player's token, and B's is still good after it")
 
 
 func _test_token(b_signs_in: Callable) -> void:
