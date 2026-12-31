@@ -2,7 +2,7 @@
 
 All notable changes to the INVO Godot SDK. Versioning follows [SemVer](https://semver.org/); the API surface tracks the INVO backend and mirrors the [web (npm)](https://www.npmjs.com/package/@invonetwork/web-sdk) and [Python (PyPI)](https://pypi.org/project/invonetwork/) SDKs (currently v2.4.1 parity).
 
-## [0.6.2] - unreleased
+## [0.6.2] - 2026-12-30
 
 A player who left the store before a purchase was answered could pay twice for one item.
 
