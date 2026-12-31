@@ -347,8 +347,9 @@ func _test_two_players() -> void:
 	await _buy(SWORD)
 	_store._confirm_item(SWORD)
 	await _settled()
+	var open: Button = _button()
 	Invo.set_active_player("other@example.com", "", "O")
-	_button().pressed.emit()
+	open.pressed.emit() # in the frame in which the screen closes
 	await get_tree().process_frame
 	_check(_sent.size() == 1 and _button_text() == "Buy", "another player signed in: the open screen sends nothing")
 	await _buy(SWORD)
