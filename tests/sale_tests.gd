@@ -36,7 +36,7 @@ func _ready() -> void:
 func _run_all() -> void:
 	await get_tree().process_frame
 	ProjectSettings.set_setting("invonetwork/sandbox_only/game_secret", "made-up-for-tests")
-	for test: Callable in [_test_lost_then_bought, _test_reopened, _test_restart, _test_in_flight, _test_price_changed,
+	for test: Callable in [_test_lost_then_bought, _test_reopened, _test_restart, _test_in_flight, _test_sold_unseen, _test_price_changed,
 			_test_two_refusals, _test_not_enough, _test_refused_first, _test_not_an_answer, _test_statuses,
 			_test_no_status, _test_no_code, _test_never_sold, _test_two_items, _test_two_players,
 			_test_not_saved, _test_unreadable, _test_what_is_saved, _test_production, _test_second_device,
@@ -47,7 +47,7 @@ func _run_all() -> void:
 		await get_tree().process_frame
 	_clean()
 	# A script error ends a test without failing it. Change the number when you add a check.
-	_check(_passed + _failed == 106, "every test ran to its end")
+	_check(_passed + _failed == 126, "every test ran to its end")
 	print("\n[tests] %d passed, %d failed" % [_passed, _failed])
 	get_tree().quit(0 if _failed == 0 else 1)
 
@@ -104,10 +104,50 @@ func _test_in_flight() -> void:
 	_button().pressed.emit()
 	_check(_sent.size() == 1, "a second screen does not send a sale that is on its way")
 	await get_tree().create_timer(0.6).timeout
-	_check(_charged.size() == 1 and _files().is_empty(), "the answer counts although its screen was closed")
+	_check(_charged.size() == 1, "the answer counts although its screen was closed")
 	_button().pressed.emit()
 	await _settled()
 	_check(_ids().size() == 1 and _charged.size() == 1, "the second screen still has the ID of the sale it shows")
+
+
+# The player taps Buy and leaves. The sale ends as sold with nobody looking. The next
+# opening has to say so first: a player who saw no result taps again.
+func _test_sold_unseen() -> void:
+	for how: String in ["cancelled", "wallet closed", "other page", "question", "restart"]:
+		await _start("sandbox")
+		var shown: String = "sold unseen (%s): " % how
+		if how == "question":
+			_script = ["lost"]
+			await _buy(SWORD)
+			_order_answer = "slow"
+			_store._confirm_item(SWORD)
+		else:
+			_script = ["slow"]
+			_store._confirm_item(SWORD)
+			_button().pressed.emit()
+		await get_tree().process_frame
+		if how == "wallet closed":
+			_store._wallet.close()
+		elif how == "other page":
+			_store._wallet.show_panel("Send")
+		else:
+			_store._confirm.queue_free()
+		await get_tree().create_timer(0.8).timeout
+		_check(_charged.size() == 1, shown + "it was charged")
+		_order_answer = null
+		if how == "restart":
+			await _new_wallet()
+		_store._wallet.open("Store")
+		await get_tree().create_timer(1.4).timeout
+		await _open(SWORD)
+		_check(_button_text() == "Purchase Complete", shown + "the next opening says so, and has no Buy")
+		if _button() != null:
+			_button().pressed.emit()
+		await _settled()
+		_check(_charged.size() == 1, shown + "a tap there does not charge again")
+		await get_tree().create_timer(1.4).timeout
+		await _buy(SWORD)
+		_check(_charged.size() == 2, shown + "after that the player can buy another one")
 
 
 func _test_price_changed() -> void:
@@ -464,8 +504,10 @@ func _transport(method: String, url: String, headers: Dictionary, body: Variant)
 		return _open_sales if _open_sales != null else NOT_FOUND
 	if path.ends_with("/item-purchases/order-details"):
 		_asked += 1
-		if _order_answer != null:
+		if _order_answer is Dictionary:
 			return _order_answer
+		if _order_answer == "slow":
+			await get_tree().create_timer(0.4).timeout
 		var id: String = url.get_slice("client_request_id=", 1).uri_decode()
 		return _answer(200, {"order": {"order_id": "ORD", "status": _statuses.get(id, "completed")}}) if _charged.has(id) else NOT_FOUND
 	if path.ends_with("/purchase-item"):
@@ -533,6 +575,7 @@ func _new_wallet() -> void:
 	add_child(wallet)
 	await get_tree().process_frame
 	_store = wallet._pages["Store"]
+	wallet.open("Store") # as for a player: what nobody sees counts as not seen
 
 
 # Closes the confirm screen and opens it again.

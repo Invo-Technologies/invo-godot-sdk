@@ -290,7 +290,7 @@ func _purchase(item: Dictionary, sale: InvoPendingSale, buy: Button, warn: Label
 			sale.item, str(item.get("name", "")), sale.quantity, sale.price, _total(sale),
 			Invo.player_phone, str(item.get("description", "")), str(item.get("category", "")))
 	# Also when the sheet was closed meanwhile: the end is known now.
-	var end: InvoPendingSale.End = sale.settle(res)
+	var end: InvoPendingSale.End = sale.settle(res, _is_seen(buy))
 	if end == InvoPendingSale.End.SOLD:
 		_wallet.notify_wallet_changed()
 	# Your server has another open sale of this item, such as from the player's other
@@ -331,7 +331,7 @@ func _ask_and_show(item: Dictionary, sale: InvoPendingSale, buy: Button, warn: L
 		var asked_at: int = InvoPendingSale.now()
 		var tries: int = sale.tries
 		var answer: InvoResult = await server.get_item_order_details("", "", sale.id)
-		end = sale.settle_from_order(answer, asked_at, tries, _no_server())
+		end = sale.settle_from_order(answer, asked_at, tries, _no_server(), _is_seen(buy))
 		if hops < 3 and _take_over(sale, answer):
 			if is_instance_valid(buy):
 				_confirm_item(item, "", hops + 1)
@@ -345,6 +345,18 @@ func _ask_and_show(item: Dictionary, sale: InvoPendingSale, buy: Button, warn: L
 		return
 	buy.text = "Try Again"
 	buy.disabled = false
+
+
+# The confirm sheet is still there, and on the screen.
+static func _is_seen(buy: Variant) -> bool:
+	if not is_instance_valid(buy) or not (buy as Button).is_visible_in_tree():
+		return false
+	var node: Node = buy
+	while node != null:
+		if node.is_queued_for_deletion():
+			return false
+		node = node.get_parent()
+	return true
 
 
 # SALE_OPEN: the server names the sale to go on with. False: nothing changed.

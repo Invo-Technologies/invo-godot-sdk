@@ -124,14 +124,16 @@ func start_send() -> bool:
 
 ## Reads the answer to InvoSandboxServer.purchase_item(). Only a known end removes
 ## the sale. SALE_OPEN from your server is OPEN too: go on with its sale, see take_over().
-func settle(answer: InvoResult) -> End:
+## seen = false: the player has left the screen, so nobody will see the result. A sold sale then
+## stays saved, and the next opening of the item says "sold" before it offers Buy again.
+func settle(answer: InvoResult, seen: bool = true) -> End:
 	_sending.erase(id)
 	if answer.ok:
-		return _over(End.SOLD) if _has_text(answer.dict(), "order_id") else End.OPEN
+		return _over(End.SOLD, seen) if _has_text(answer.dict(), "order_id") else End.OPEN
 	var e: InvoError = answer.error
 	var body: Dictionary = e.body if e.body is Dictionary else {}
 	if e.status == 409 and e.code == "DUPLICATE_REQUEST":
-		return _by_status(body.get("original_status"))
+		return _by_status(body.get("original_status"), seen)
 	# INVO looks for the ID again before it says this, so no earlier try was sold.
 	if e.status == 400 and body.has("required_amount"):
 		return _over(End.NOT_ENOUGH)
@@ -155,19 +157,20 @@ func settle(answer: InvoResult) -> End:
 
 
 ## Reads the answer to InvoSandboxServer.get_item_order_details("", "", id). Asking sells
-## nothing, so it is fine when a screen opens. asked_at and tries_then: now() and
+## nothing, so it is fine when a screen opens. seen: as in settle(). asked_at and tries_then: now() and
 ## sale.tries from before you asked. A slow answer must not end a sale that was sent again since.
 ## straight_to_invo: true only in the sandbox mode, where no server of yours answers.
-func settle_from_order(answer: InvoResult, asked_at: int, tries_then: int, straight_to_invo: bool = false) -> End:
+func settle_from_order(answer: InvoResult, asked_at: int, tries_then: int, straight_to_invo: bool = false,
+		seen: bool = true) -> End:
 	var never_sold: bool = false
 	if answer.ok:
 		var said: Dictionary = answer.dict().get("raw", {})
 		var order: Variant = said.get("order")
 		if order is Dictionary:
-			return _by_status((order as Dictionary).get("status"))
+			return _by_status((order as Dictionary).get("status"), seen)
 		match said.get("state"): # from your server
 			"sold":
-				return _over(End.SOLD)
+				return _over(End.SOLD, seen)
 			"over":
 				return _over(End.UNDONE)
 			"not_sold":
@@ -223,15 +226,18 @@ func move_aside() -> bool:
 	return DirAccess.rename_absolute(path(), "%s.unreadable-%d" % [path(), now()]) == OK
 
 
-func _by_status(status: Variant) -> End:
+func _by_status(status: Variant, seen: bool) -> End:
 	if status is String and status == "completed":
-		return _over(End.SOLD)
+		return _over(End.SOLD, seen)
 	if status is String and status in UNDONE_STATUSES:
 		return _over(End.UNDONE)
 	return End.OPEN
 
 
-func _over(end: End) -> End:
+func _over(end: End, seen: bool = true) -> End:
+	# The saved ID is never charged again, so keeping it is safe.
+	if end == End.SOLD and not seen:
+		return end
 	# A slow answer can come when the file already holds the player's next sale: leave that one.
 	# If removing fails, the next tap asks about the same sale. Nothing is charged twice.
 	for p: String in [path() + ".new", path()]:
