@@ -49,7 +49,11 @@ func _run_all() -> void:
 	# A script error ends a test without failing it. Change the number when you add a check.
 	_check(_passed + _failed == 159, "every test ran to its end")
 	print("\n[tests] %d passed, %d failed" % [_passed, _failed])
-	get_tree().quit(0 if _failed == 0 else 1)
+	if _failed > 0:
+		get_tree().quit(1)
+		return
+	# Then two players on one device. That scene ends the run.
+	get_tree().change_scene_to_file("res://tests/player_tests.tscn")
 
 
 # ---- The tests
@@ -343,8 +347,9 @@ func _test_two_players() -> void:
 	await _buy(SWORD)
 	_store._confirm_item(SWORD)
 	await _settled()
+	var open: Button = _button()
 	Invo.set_active_player("other@example.com", "", "O")
-	_button().pressed.emit()
+	open.pressed.emit() # in the frame in which the screen closes
 	await get_tree().process_frame
 	_check(_sent.size() == 1 and _button_text() == "Buy", "another player signed in: the open screen sends nothing")
 	await _buy(SWORD)

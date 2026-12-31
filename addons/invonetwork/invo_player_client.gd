@@ -23,6 +23,10 @@ var _token: String = ""
 var token_provider: Callable = Callable()
 
 var _refreshing: bool = false
+# Counts the changes of player, see Invo.set_active_player().
+var _player: int = 0
+# Counts the tokens set from outside, not the renewed ones.
+var _login: int = 0
 var _last_refresh_ok: bool = false
 
 
@@ -385,17 +389,29 @@ static func _no_token_failure() -> InvoResult:
 			"Invo.login_sandbox().", "NO_PLAYER_TOKEN", 0))
 
 
+static func _player_changed() -> InvoResult:
+	return InvoResult.failure(InvoError.make(
+			"Another player signed in while this waited.", "SDK_PLAYER_CHANGED", 0))
+
+
 ## POST with the player token. Never auto-retried by the transport; one re-mint
 ## + resend on SDK_TOKEN_EXPIRED only — a token 401 is rejected before the
 ## route runs, so that one resend is safe even on the money calls.
 func _post_with_token_retry(path: String, body: Variant) -> InvoResult:
 	if not has_token():
 		return _no_token_failure()
+	var player: int = _player
 	var res: InvoResult = await _http.post_json(path, body, _auth())
 	if res.ok or res.error == null or not res.error.is_token_expired() \
 			or not token_provider.is_valid():
 		return res
-	if not await _refresh_token():
+	# Never again with the next player's token.
+	if player != _player:
+		return _player_changed()
+	var refreshed: bool = await _refresh_token()
+	if player != _player:
+		return _player_changed()
+	if not refreshed:
 		return res
 	return await _http.post_json(path, body, _auth())
 
@@ -403,13 +419,23 @@ func _post_with_token_retry(path: String, body: Variant) -> InvoResult:
 func _get_with_token_retry(path: String) -> InvoResult:
 	if not has_token():
 		return _no_token_failure()
+	var player: int = _player
+	var login: int = _login
 	var res: InvoResult = await _http.get_json(path, _auth())
+	if player != _player: # an answer about the player before
+		return _player_changed()
+	if login != _login and has_token(): # asked with an earlier token
+		return await _get_with_token_retry(path)
 	if res.ok or res.error == null or not res.error.is_token_expired() \
 			or not token_provider.is_valid():
 		return res
-	if not await _refresh_token():
+	var refreshed: bool = await _refresh_token()
+	if player != _player:
+		return _player_changed()
+	if not refreshed:
 		return res
-	return await _http.get_json(path, _auth())
+	res = await _http.get_json(path, _auth())
+	return res if player == _player else _player_changed()
 
 
 ## Single-flight refresh: concurrent expiries trigger one re-mint, and every
@@ -422,8 +448,11 @@ func _refresh_token() -> bool:
 		return _last_refresh_ok
 	_refreshing = true
 	_last_refresh_ok = false
+	var player: int = _player
+	var before: String = _token
 	var fresh: Variant = await token_provider.call()
-	if fresh is String and not (fresh as String).is_empty():
+	# Not when another token was set meanwhile: that can be the next player's.
+	if fresh is String and not (fresh as String).is_empty() and player == _player and _token == before:
 		set_token(fresh)
 		_last_refresh_ok = true
 	_refreshing = false

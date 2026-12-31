@@ -87,6 +87,18 @@ func cancel() -> void:
 	failed.emit("")
 
 
+## Another player is here now: stop, say nothing and show nothing of it any more.
+func stop() -> void:
+	_run += 1
+	_device_code = ""
+	_approve_url = ""
+	_qr.texture = null
+	_match_box.visible = false
+	_open_again.visible = false
+	for l: Label in [_summary, _code_line, _status, _match_code]:
+		l.text = ""
+
+
 ## Approve `transaction_id` for `flow` (transfer | send | send_receipt |
 ## transfer_receipt). `summary` is the line above the QR, e.g.
 ## "Sending 100 Gems to ••• 0112 in Star Raiders".

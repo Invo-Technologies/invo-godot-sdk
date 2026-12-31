@@ -17,6 +17,7 @@ var _played: Dictionary = {}
 var _game: Dictionary = {}
 var _txn: Dictionary = {}
 var _request_id: String = ""
+var _run: int = 0 # goes up when another player signs in
 # Step 1
 var _from_line: Label
 var _recent: HBoxContainer
@@ -56,6 +57,39 @@ func setup(wallet: InvoWallet) -> void:
 		add_child(s)
 	add_child(_picker)
 	_go(0)
+	Invo.active_player_changed.connect(_on_player_changed)
+	Invo.logged_in.connect(_on_logged_in)
+
+
+# Starts again. What the earlier player has not approved moves nothing.
+func _on_player_changed() -> void:
+	_run += 1
+	_approval.stop()
+	_request_id = ""
+	_txn = {}
+	_game = {}
+	_destinations.clear()
+	_played.clear()
+	_amount.text = ""
+	if _phone != null:
+		_phone.text = ""
+	_game_title.text = "Choose a game"
+	_game_badge.text = "?"
+	for l: Label in [_game_sub, _error1, _error2, _review_amount, _done_title, _done_text, _done_code]:
+		l.text = ""
+	for c: Node in _review_rows.get_children():
+		c.queue_free()
+	_continue.disabled = false
+	_continue.text = "Continue"
+	_go(0)
+	_refresh_details()
+	if not Invo._token_is_old:
+		_on_logged_in("")
+
+
+func _on_logged_in(_identity_id: String) -> void:
+	if is_visible_in_tree():
+		on_shown()
 
 
 func on_shown() -> void:
@@ -162,7 +196,10 @@ func _fill_recent() -> void:
 
 
 func _load_destinations() -> void:
+	var run: int = _run
 	var res: InvoResult = await Invo.client().get_destinations(mode)
+	if is_instance_valid(self) and run != _run:
+		return
 	if not is_instance_valid(self) or not res.ok:
 		if is_instance_valid(self) and not res.ok:
 			_error1.text = InvoPlayerCopy.send(res.error) if _sending() else InvoPlayerCopy.transfer(res.error)
@@ -176,6 +213,8 @@ func _load_destinations() -> void:
 	var server: InvoSandboxServer = Invo.commerce()
 	if server != null and not Invo.player_email.is_empty():
 		var played: InvoResult = await server.get_player_destinations(Invo.player_email, Invo.player_phone)
+		if is_instance_valid(self) and run != _run:
+			return
 		if is_instance_valid(self) and played.ok:
 			for d: Dictionary in played.dict().get("destinations", []):
 				_played[str(d["game_id"])] = true
@@ -229,6 +268,7 @@ func _on_continue() -> void:
 		_request_id = InvoSandboxServer.new_client_request_id()
 	_continue.disabled = true
 	_continue.text = "Checking…"
+	var run: int = _run
 	var who: String = Invo.player_name if not Invo.player_name.is_empty() else Invo.player_email
 	var res: InvoResult
 	if _sending():
@@ -237,7 +277,7 @@ func _on_continue() -> void:
 	else:
 		res = await server.initiate_transfer(_request_id, who, Invo.player_email, Invo.player_phone,
 				phone, _game["game_id"], amount)
-	if not is_instance_valid(self):
+	if not is_instance_valid(self) or run != _run:
 		return
 	_continue.disabled = false
 	_continue.text = "Continue"

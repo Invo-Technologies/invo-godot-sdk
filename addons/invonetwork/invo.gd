@@ -27,6 +27,9 @@ signal logged_in(identity_id: String)
 signal balance_updated(balance: Dictionary)
 ## A hosted checkout URL was opened in the system browser.
 signal checkout_opened(url: String)
+## Another player than before, see set_active_player(). Take everything about the earlier one off
+## your own screens, also a first tap when your shop asks for two.
+signal active_player_changed
 
 const SETTING_ENVIRONMENT: String = "invonetwork/config/environment"
 ## Older single Game ID, used when the per-environment one is empty.
@@ -56,6 +59,21 @@ var game_id: String = ""
 var player_email: String = ""
 var player_phone: String = ""
 var player_name: String = ""
+
+var _logins: int = 0 # how often a player token was set
+# A second set_active_player() for the same player, then a token: theirs, or the next player's?
+var _called_again: bool = false
+var _token_in_doubt: bool = false
+var _player_in_doubt: bool = false # the player changed with such a token
+var _logins_started: int = 0
+var _login_done: int = 0 # the newest of them that is answered
+var _provider_login: int = -1 # the value of _logins that login_via_backend()'s token provider belongs to
+var _provider_in_doubt: bool = false # the player changed since then
+# A sign-in is two calls, set_player_token() and set_active_player(), in either order.
+var _token_came_first: bool = false # and set_active_player() was not called since
+var _player_came_first: bool = false # and set_player_token() was not called since
+var _token_email: String = "" # whose token it is, as far as known
+var _token_is_old: bool = false # the player changed, and their own token is not set yet
 
 var _http: InvoHttp
 var _client: InvoPlayerClient
@@ -108,6 +126,7 @@ func setup(p_environment: String, p_game_id: String = "", base_url_override: Str
 	var previous_provider: Callable = _client.token_provider if _client != null else Callable()
 	_client = InvoPlayerClient.new(_http, previous_token)
 	_client.token_provider = previous_provider
+	_token_is_old = false
 	_sandbox = null
 
 
@@ -121,7 +140,28 @@ func client() -> InvoPlayerClient:
 
 ## Hand the client a player token your backend minted.
 func set_player_token(token: String, identity_id: String = "") -> void:
+	if _provider_login >= 0 and _provider_in_doubt:
+		set_token_provider(Callable()) # it was the earlier player's
+	_logins_started += 1
+	_store_token(token, identity_id, _logins_started)
+
+
+func _store_token(token: String, identity_id: String, login: int) -> void:
+	_login_done = login
 	_client.set_token(token)
+	_logins += 1
+	_client._login += 1
+	if _player_came_first:
+		_token_email = player_email.to_lower()
+	_token_came_first = not _player_came_first
+	_player_came_first = false
+	_token_is_old = false
+	_token_in_doubt = _called_again
+	_called_again = false
+	if _player_in_doubt: # what was asked since then may be about the earlier player
+		_player_in_doubt = false
+		_client._player += 1
+		active_player_changed.emit()
 	if _client.has_token():
 		logged_in.emit(identity_id)
 
@@ -130,6 +170,8 @@ func set_player_token(token: String, identity_id: String = "") -> void:
 ## (SDK_TOKEN_EXPIRED) — typically an HTTP call to YOUR backend.
 func set_token_provider(provider: Callable) -> void:
 	_client.token_provider = provider
+	_provider_login = -1
+	_provider_in_doubt = false
 
 
 ## Fetch a player token from YOUR backend's token endpoint (the
@@ -149,35 +191,78 @@ func login_via_backend(payload: Dictionary = {}, endpoint_override: String = "")
 				"invonetwork/config/player_token_endpoint (Project Settings or the " +
 				"INVO dock) to an endpoint on YOUR backend that mints player tokens.",
 				"NO_TOKEN_ENDPOINT", 0))
+	_logins_started += 1
+	var login: int = _logins_started
 	var res: InvoResult = await _http.post_url(endpoint.strip_edges(), payload, {})
 	if not res.ok:
 		return res
+	if login < _login_done: # a later login was faster
+		return InvoPlayerClient._player_changed()
 	var token: String = str(res.dict().get("token", ""))
 	if token.is_empty():
 		return InvoResult.failure(InvoError.make(
 				"The token endpoint responded without a `token` field.",
 				"INVALID_RESPONSE", 0, res.data))
-	set_player_token(token, str(res.dict().get("identity_id", "")))
+	_store_token(token, str(res.dict().get("identity_id", "")), login)
 	set_token_provider(func() -> String:
 		var refresh: InvoResult = await _http.post_url(endpoint.strip_edges(), payload, {})
 		return str(refresh.dict().get("token", "")) if refresh.ok else "")
+	_provider_login = _logins
 	return res
 
 
 ## Fetch the player's balance (client mode) and broadcast balance_updated.
+## When another player signs in meanwhile, it asks again, for that player.
 func fetch_balance() -> InvoResult:
-	var res: InvoResult = await _client.get_balance()
-	if res.ok:
-		balance_updated.emit(res.dict())
+	var res: InvoResult = InvoPlayerClient._player_changed()
+	for attempt: int in 3:
+		if _token_is_old: # it would be the earlier player's balance
+			return res
+		var logins: int = _logins
+		res = await _client.get_balance()
+		if res.ok and logins == _logins:
+			balance_updated.emit(res.dict())
+			return res
+		if res.ok:
+			res = InvoPlayerClient._player_changed() # asked with an earlier token
+		elif res.error.code != "SDK_PLAYER_CHANGED":
+			return res
+		if _token_is_old:
+			return res
 	return res
 
 
 ## Who the wallet UI acts for. Your game knows the signed-in player; set them
 ## once after login. login_sandbox() sets the email for you.
+## When this is another player than before, calls of the earlier one that still wait fail with
+## SDK_PLAYER_CHANGED or are not repeated, and active_player_changed is emitted. Set the new
+## player's token right before or right after this call: until then fetch_balance() fails.
 func set_active_player(email: String, phone: String = "", display_name: String = "") -> void:
+	var before: String = player_email.to_lower()
 	player_email = email.strip_edges()
 	player_phone = phone.strip_edges()
 	player_name = display_name.strip_edges()
+	var changed: bool = player_email.to_lower() != before
+	if not changed and not _token_came_first:
+		_called_again = true
+		return # a new phone number or name, or a sign-in whose token comes next
+	_player_came_first = not _token_came_first
+	_player_in_doubt = changed and _token_came_first and _token_in_doubt
+	_token_in_doubt = false
+	_called_again = not changed
+	_token_came_first = false
+	if not _player_came_first:
+		_token_email = player_email.to_lower()
+	if changed:
+		_token_is_old = player_email.to_lower() != _token_email and not _mock_enabled
+	if not changed:
+		return
+	if not before.is_empty() and _client != null:
+		_client._player += 1
+		if _provider_login >= 0 and (_player_came_first or _provider_login != _logins):
+			set_token_provider(Callable()) # it would log the earlier player in
+		_provider_in_doubt = true
+	active_player_changed.emit()
 
 
 ## The full server API for the wallet UI's store, purchase, send, transfer and
@@ -258,9 +343,13 @@ func login_sandbox(p_email: String, p_phone: String = "", p_name: String = "") -
 	if server == null:
 		return InvoResult.failure(InvoError.make(
 				"Direct sandbox mode unavailable.", "SANDBOX_ONLY", 0))
+	_logins_started += 1
+	var login: int = _logins_started
 	var res: InvoResult = await server.mint_player_token(p_email, p_phone)
+	if res.ok and login < _login_done: # a later login was faster
+		return InvoPlayerClient._player_changed()
 	if res.ok:
-		set_player_token(str(res.dict().get("token", "")), str(res.dict().get("identity_id", "")))
+		_store_token(str(res.dict().get("token", "")), str(res.dict().get("identity_id", "")), login)
 		set_active_player(p_email, p_phone, p_name)
 	return res
 
@@ -272,7 +361,9 @@ func login_sandbox(p_email: String, p_phone: String = "", p_name: String = "") -
 ## In production the session comes from YOUR checkout endpoint
 ## (invonetwork/config/checkout_session_endpoint), which receives
 ## {player_email, usd_amount} and returns {checkout_url}, as in the Unity SDK.
+## When another player signs in meanwhile, no page is opened: SDK_PLAYER_CHANGED.
 func open_checkout(p_email: String, usd_amount: Variant) -> InvoResult:
+	var player: String = player_email.to_lower()
 	var res: InvoResult
 	if environment == "production" and not _mock_enabled:
 		var endpoint: String = str(ProjectSettings.get_setting(SETTING_CHECKOUT_ENDPOINT, "")).strip_edges()
@@ -288,6 +379,8 @@ func open_checkout(p_email: String, usd_amount: Variant) -> InvoResult:
 			return InvoResult.failure(InvoError.make(
 					"Direct sandbox mode unavailable.", "SANDBOX_ONLY", 0))
 		res = await server.create_checkout(p_email, usd_amount)
+	if player != player_email.to_lower():
+		return InvoPlayerClient._player_changed()
 	if res.ok:
 		var url: String = str(res.dict().get("checkout_url", ""))
 		# Scheme allowlist: only ever hand https URLs to the OS. A tampered
