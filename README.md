@@ -180,7 +180,7 @@ Point `invonetwork/config/player_token_endpoint` at `/invo/token`, call `Invo.lo
 ## Transport semantics (ported from the official SDKs)
 
 - Retries only for **idempotent** calls: network errors/timeouts, 429 (honoring `retry_after` ≤ 20 s), 5xx; exponential backoff with full jitter, 2 retries.
-- `purchase_item()` is sent once and never repeated by itself, although it carries a request ID: only the player's tap may send a purchase.
+- `purchase_item()`, `initiate_send()` and `initiate_transfer()` are sent once and never repeated by themselves, although they carry a request ID: only the player's tap may send a purchase, and a repeated send or transfer gets a `409` without its `transaction_id`.
 - Non-idempotent POSTs (claims, SMS-PIN verifies, checkout creation) are **never** auto-retried.
 - Redirects are never followed (credentials would re-send); https is enforced (loopback exempt).
 - Money values validated as plain decimals (≤ 2 places, > 0, purchase caps); phones must be E.164.

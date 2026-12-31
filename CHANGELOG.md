@@ -15,9 +15,12 @@ A player could be charged twice for one item when the answer to the purchase got
   the store showed those as bought. It now goes by the code `DUPLICATE_REQUEST` only, and the store shows
   an item as bought only when `original_status` is `completed`.
 - **`purchase_item()` sent a purchase again by itself**, up to two more times, after a network error, a
-  timeout, a 429 or a 5xx. The ID was the same, so this did not charge twice, but a purchase could go
-  through without a tap from the player. It is now sent once, in the store and when you call it yourself.
-  After an unclear answer, keep the ID and let the player tap Buy again. Other calls are unchanged.
+  timeout, a 429 or a 5xx. Your game saw only the last answer, so a purchase whose first answer was lost could
+  look like a clear no, and a purchase could go through without a tap from the player. It is now sent
+  once, in the store and when you call it yourself. After an unclear answer, keep the ID and let the
+  player tap Buy again.
+- **`initiate_send()` and `initiate_transfer()` are sent once too.** INVO answers a repeat with a 409 that
+  has no `transaction_id`, so after a lost first answer the game got an error for a transfer that had started.
 - A repeated send or transfer, which INVO answers with a 409 without a code, now says that it may already
   have been started. Before, it said nothing was charged twice.
 - The README's purchase example used a fixed request ID, and its webhook example added bought coins again

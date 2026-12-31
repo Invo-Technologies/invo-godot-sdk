@@ -272,6 +272,7 @@ func _purchase(item: Dictionary, sale: InvoPendingSale, buy: Button, warn: Label
 		return
 	if saved != null:
 		sale.unsure = saved.unsure # as an earlier sheet left it
+		sale.tries = saved.tries
 	if not sale.start_send():
 		warn.text = InvoPlayerCopy.PURCHASE_NOT_SAVED
 		return
@@ -327,7 +328,8 @@ func _ask_and_show(item: Dictionary, sale: InvoPendingSale, buy: Button, warn: L
 	var server: InvoSandboxServer = Invo.commerce()
 	if server != null and not sale.is_sending():
 		var asked_at: int = InvoPendingSale.now()
-		end = sale.settle_from_order(await server.get_item_order_details("", "", sale.id), asked_at, _no_server())
+		var tries: int = sale.tries
+		end = sale.settle_from_order(await server.get_item_order_details("", "", sale.id), asked_at, tries, _no_server())
 	if end == InvoPendingSale.End.SOLD:
 		_wallet.notify_wallet_changed()
 	if not is_instance_valid(buy):

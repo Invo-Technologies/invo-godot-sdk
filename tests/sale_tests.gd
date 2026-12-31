@@ -388,6 +388,21 @@ func _test_unreadable_production() -> void:
 
 
 func _test_store_without_answer() -> void:
+	# A slow "not sold" about the time before the last try says nothing about that try,
+	# also within one second.
+	var late: InvoPendingSale = InvoPendingSale.create("1", "sandbox", "late", "potion", 1, "5.00")
+	var not_sold: InvoResult = InvoResult.success({"raw": {"state": "not_sold"}})
+	late.start_send()
+	late.settle(InvoResult.failure(InvoError.make("lost", "", 0)))
+	var asked_at: int = InvoPendingSale.now()
+	var tries: int = late.tries
+	late.start_send()
+	late.settle(InvoResult.failure(InvoError.make("lost", "", 0)))
+	late.sent_at = asked_at
+	late._save()
+	_check(late.settle_from_order(not_sold, asked_at, tries) == InvoPendingSale.End.OPEN
+			and InvoPendingSale.find("1", "sandbox", "late", "potion") != null, "an answer from before the last try is ignored")
+	_check(late.settle_from_order(not_sold, asked_at, late.tries) == InvoPendingSale.End.NEVER_SOLD, "a fresh one counts")
 	_check(InvoPendingSale.hash_of(" P@Example.com ") == InvoPendingSale.hash_of("p@example.com")
 			and InvoPendingSale.hash_of("AbC") != InvoPendingSale.hash_of("abc"), "an email in any case is one player, two IDs are two")
 	# The plugin's own mock behaves the same.

@@ -51,6 +51,8 @@ var price: String = ""
 var unsure: bool = false
 ## When it was last sent, in Unix seconds. 0: never.
 var sent_at: int = 0
+## How often it was sent. An answer to a question from before the last try is too old.
+var tries: int = 0
 ## The file is there, but can't be read. Do not sell: an open sale may be in it.
 var unreadable: bool = false
 
@@ -106,13 +108,15 @@ func is_sending() -> bool:
 func start_send() -> bool:
 	if unreadable:
 		return false
-	var before: Array = [unsure, sent_at]
+	var before: Array = [unsure, sent_at, tries]
 	_was_unsure = unsure
 	unsure = true
 	sent_at = now()
+	tries += 1
 	if not _save():
 		unsure = before[0]
 		sent_at = before[1]
+		tries = before[2]
 		return false
 	_sending[id] = Time.get_ticks_msec()
 	return true
@@ -148,9 +152,10 @@ func settle(answer: InvoResult) -> End:
 
 
 ## Reads the answer to InvoSandboxServer.get_item_order_details("", "", id). Asking sells
-## nothing, so it is fine when a screen opens. asked_at: the time before you asked.
+## nothing, so it is fine when a screen opens. asked_at and tries_then: now() and
+## sale.tries from before you asked. A slow answer must not end a sale that was sent again since.
 ## straight_to_invo: true only in the sandbox mode, where no server of yours answers.
-func settle_from_order(answer: InvoResult, asked_at: int, straight_to_invo: bool = false) -> End:
+func settle_from_order(answer: InvoResult, asked_at: int, tries_then: int, straight_to_invo: bool = false) -> End:
 	var never_sold: bool = false
 	if answer.ok:
 		var said: Dictionary = answer.dict().get("raw", {})
@@ -176,8 +181,8 @@ func settle_from_order(answer: InvoResult, asked_at: int, straight_to_invo: bool
 		return End.OPEN
 	# Not when it was sent again after the question.
 	var saved: InvoPendingSale = InvoPendingSale.new()
-	if not saved._read(path(), self) or saved.id != id or saved.sent_at != sent_at \
-			or sent_at > asked_at or is_sending():
+	if not saved._read(path(), self) or saved.id != id or saved.tries != tries_then \
+			or saved.sent_at > asked_at or is_sending():
 		return End.OPEN
 	return _over(End.NEVER_SOLD)
 
@@ -240,7 +245,7 @@ func _save() -> bool:
 	if file == null:
 		return false
 	file.store_string(JSON.stringify({"id": id, "app": app, "environment": environment, "player": player,
-			"item": item, "quantity": quantity, "price": price, "unsure": unsure, "sent_at": sent_at}))
+			"item": item, "quantity": quantity, "price": price, "unsure": unsure, "sent_at": sent_at, "tries": tries}))
 	file.close()
 	if not _is_saved_in(fresh):
 		DirAccess.remove_absolute(fresh)
@@ -251,7 +256,7 @@ func _save() -> bool:
 func _is_saved_in(p: String) -> bool:
 	var back: InvoPendingSale = InvoPendingSale.new()
 	return back._read(p, self) and back.id == id and back.quantity == quantity and back.price == price \
-			and back.unsure == unsure and back.sent_at == sent_at
+			and back.unsure == unsure and back.sent_at == sent_at and back.tries == tries
 
 
 # like: whose sale it has to be. A file of another sale counts as unreadable.
@@ -269,7 +274,7 @@ func _read(p: String, like: InvoPendingSale = self) -> bool:
 	for pair: Array in [["app", like.app], ["environment", like.environment], ["player", like.player], ["item", like.item]]:
 		if not d.get(pair[0]) is String or d[pair[0]] != pair[1]:
 			return false
-	if not d.get("unsure") is bool or not d.get("sent_at") is float or not d.get("quantity") is float or d["quantity"] < 1.0:
+	if not d.get("unsure") is bool or not d.get("sent_at") is float or not d.get("tries") is float or not d.get("quantity") is float or d["quantity"] < 1.0:
 		return false
 	app = like.app
 	environment = like.environment
@@ -280,6 +285,7 @@ func _read(p: String, like: InvoPendingSale = self) -> bool:
 	quantity = int(d["quantity"])
 	unsure = d["unsure"]
 	sent_at = int(d["sent_at"])
+	tries = int(d["tries"])
 	return true
 
 

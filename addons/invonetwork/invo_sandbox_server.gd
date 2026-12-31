@@ -74,8 +74,10 @@ func mint_player_token(player_email: String, player_phone: String = "") -> InvoR
 # ---- Initiate (send / transfer) ----
 
 ## Initiate a cross-game currency SEND. Inspect result.verification_method.
-## receiver_player_email may be "" (send by phone alone). Idempotent on
-## client_request_id.
+## receiver_player_email may be "" (send by phone alone).
+## Sent once, never again by itself: INVO answers a repeat with a 409 that has no
+## transaction_id, and the first answer would be lost. The same client_request_id
+## never starts two.
 func initiate_send(client_request_id: String, sender_player_name: String,
 		sender_player_email: String, sender_player_phone: String,
 		receiver_player_phone: String, receiving_game_id: Variant, amount: Variant,
@@ -96,12 +98,12 @@ func initiate_send(client_request_id: String, sender_player_name: String,
 	if not receiver_player_email.is_empty():
 		body["receiver_player_email"] = receiver_player_email
 	var res: InvoResult = await _http.post_json(
-			"/api/currency-sends/initiate-send", body, _auth, true)
+			"/api/currency-sends/initiate-send", body, _auth, false)
 	return InvoResult.success(InvoMap.to_initiate_result(res.dict())) if res.ok else res
 
 
 ## Initiate a cross-game TRANSFER. target_player_email may be "" (transfer by
-## phone alone). Idempotent on client_request_id.
+## phone alone). Sent once, like initiate_send().
 func initiate_transfer(client_request_id: String, source_player_name: String,
 		source_player_email: String, source_player_phone: String,
 		target_player_phone: String, target_game_id: Variant, amount: Variant,
@@ -122,7 +124,7 @@ func initiate_transfer(client_request_id: String, source_player_name: String,
 	if not target_player_email.is_empty():
 		body["target_player_email"] = target_player_email
 	var res: InvoResult = await _http.post_json(
-			"/api/transfers/initiate-transfer", body, _auth, true)
+			"/api/transfers/initiate-transfer", body, _auth, false)
 	return InvoResult.success(InvoMap.to_initiate_result(res.dict())) if res.ok else res
 
 
