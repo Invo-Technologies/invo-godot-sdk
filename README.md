@@ -56,7 +56,7 @@ if sale.unreadable or not sale.start_send():
     return   # not sent
 var answer := await Invo.sandbox().purchase_item(sale.id,
     "player@example.com", "PlayerName", "sword_01", "Iron Sword",
-    sale.quantity, sale.price, sale.price, "", "", "", false)   # false: one try for each tap
+    sale.quantity, sale.price, sale.price)   # sent once: each tap is one try
 match sale.settle(answer):
     InvoPendingSale.End.SOLD: print("bought")
     InvoPendingSale.End.NOT_ENOUGH: print("not enough gold")
@@ -71,6 +71,7 @@ INVO can have taken the coins although your game got no answer. The same `client
 - Send only when the player taps Buy, never at start or when a screen opens. Opening the screen only asks how the sale ended.
 - A `409` is not "bought". Only `DUPLICATE_REQUEST` with `original_status` `completed` is; `refunded`, `cancelled` and `failed` are over; anything else keeps the sale open. `is_duplicate_request()` now goes by the code only.
 - Never hand out the item for any of this. Your server does that on the `item.purchased` webhook, once per `order_id`.
+- The wallet's store knows the player only by email, and finds a saved sale by that. If a player's email changes while a sale is open, the store no longer finds it and could sell the item again. In your own code pass your game's own player ID to `InvoPendingSale` instead of the email, because it never changes.
 - In a web build Godot copies `user://` into the browser's storage a moment after the file is written, and doesn't tell when that is done. A tab closed in that moment can forget the sale. If the browser keeps nothing at all, nothing is sent. The record on your server covers both.
 
 This is for item purchases. INVO answers a repeated send or transfer with a `409` that has no code, and the wallet's Send and Transfer keep their request ID only while the window is open. In code of your own save that ID before `initiate_send()` and `initiate_transfer()` too, and use the same one after a lost answer.
@@ -179,6 +180,7 @@ Point `invonetwork/config/player_token_endpoint` at `/invo/token`, call `Invo.lo
 ## Transport semantics (ported from the official SDKs)
 
 - Retries only for **idempotent** calls: network errors/timeouts, 429 (honoring `retry_after` ≤ 20 s), 5xx; exponential backoff with full jitter, 2 retries.
+- `purchase_item()` is sent once and never repeated by itself, although it carries a request ID: only the player's tap may send a purchase.
 - Non-idempotent POSTs (claims, SMS-PIN verifies, checkout creation) are **never** auto-retried.
 - Redirects are never followed (credentials would re-send); https is enforced (loopback exempt).
 - Money values validated as plain decimals (≤ 2 places, > 0, purchase caps); phones must be E.164.

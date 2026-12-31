@@ -7,12 +7,12 @@ extends RefCounted
 ## sale is saved BEFORE it is sent, and every later try uses the saved one: the
 ## same ID, quantity and price, also after a restart.
 ##
-##     var sale := InvoPendingSale.find(app, environment, email, item_id)
+##     var sale := InvoPendingSale.find(app, environment, player, item_id)
 ##     if sale == null:
-##         sale = InvoPendingSale.create(app, environment, email, item_id, 1, "250")
+##         sale = InvoPendingSale.create(app, environment, player, item_id, 1, "250")
 ##     if sale.unreadable or not sale.start_send():
 ##         return   # do not send. Unreadable: see take_over() and move_aside()
-##     var end := sale.settle(await server.purchase_item(sale.id, ..., false))
+##     var end := sale.settle(await server.purchase_item(sale.id, ...))
 ##
 ## Send only when the player taps Buy, never at start or when a screen opens: if
 ## the first try never arrived, the next one is the first charge.
@@ -41,7 +41,7 @@ static var _sending: Dictionary = {}
 var id: String = ""
 var app: String = ""
 var environment: String = ""
-## A hash of the player's email, never the email.
+## A hash of who the player is, never the email itself.
 var player: String = ""
 var item: String = ""
 var quantity: int = 1
@@ -57,13 +57,13 @@ var unreadable: bool = false
 var _was_unsure: bool = false
 
 
-static func create(p_app: String, p_environment: String, email: String, p_item: String,
+static func create(p_app: String, p_environment: String, p_player: String, p_item: String,
 		p_quantity: int, p_price: String) -> InvoPendingSale:
 	var sale: InvoPendingSale = InvoPendingSale.new()
 	sale.id = InvoSandboxServer.new_client_request_id()
 	sale.app = p_app
 	sale.environment = p_environment
-	sale.player = hash_of(email)
+	sale.player = hash_of(p_player)
 	sale.item = p_item
 	sale.quantity = p_quantity
 	sale.price = p_price
@@ -71,8 +71,8 @@ static func create(p_app: String, p_environment: String, email: String, p_item: 
 
 
 ## The saved sale of this item, or null when there is none. Check `unreadable`.
-static func find(p_app: String, p_environment: String, email: String, p_item: String) -> InvoPendingSale:
-	var sale: InvoPendingSale = create(p_app, p_environment, email, p_item, 1, "")
+static func find(p_app: String, p_environment: String, p_player: String, p_item: String) -> InvoPendingSale:
+	var sale: InvoPendingSale = create(p_app, p_environment, p_player, p_item, 1, "")
 	var path: String = sale.path()
 	if not FileAccess.file_exists(path):
 		# Windows can stop between removing the old file and renaming the new one.
@@ -87,8 +87,9 @@ static func now() -> int:
 	return int(Time.get_unix_time_from_system()) + clock_shift
 
 
-static func hash_of(email: String) -> String:
-	return email.strip_edges().to_lower().sha256_text()
+## p_player: your game's own player ID, or the email if you have none. An email can change.
+static func hash_of(p_player: String) -> String:
+	return (p_player.strip_edges().to_lower() if "@" in p_player else p_player).sha256_text()
 
 
 func path() -> String:
@@ -118,7 +119,7 @@ func start_send() -> bool:
 
 
 ## Reads the answer to InvoSandboxServer.purchase_item(). Only a known end removes
-## the sale. Send with retry = false: an answer has to be about one try.
+## the sale.
 func settle(answer: InvoResult) -> End:
 	_sending.erase(id)
 	if answer.ok:

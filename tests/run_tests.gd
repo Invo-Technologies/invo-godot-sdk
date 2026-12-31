@@ -24,6 +24,7 @@ func _run_all() -> void:
 	await _test_no_retry_on_non_idempotent()
 	await _test_network_error_retry()
 	await _test_purchase_item_validation()
+	await _test_item_purchase_sent_once()
 	await _test_mock_insufficient_balance()
 	await _test_mint_requires_token_field()
 	await _test_token_refresh()
@@ -191,6 +192,24 @@ func _test_purchase_item_validation() -> void:
 	_check(not ok_res.ok and ok_res.error.code == "INVALID_RESPONSE" and state["attempts"] == 1,
 			"valid item purchase reached the wire; empty body flagged INVALID_RESPONSE")
 	http.queue_free()
+
+
+# Only a tap may send a purchase: whatever goes wrong, the SDK sends it once.
+func _test_item_purchase_sent_once() -> void:
+	for answer: Dictionary in [{"network_error": true, "message": "down"}, {"network_error": true, "timeout": true},
+			{"status": 429, "headers": {"retry-after": "0"}, "body": {}}, {"status": 500, "headers": {}, "body": {}},
+			{"status": 502, "headers": {}, "body": ""}, {"status": 503, "headers": {}, "body": {}},
+			{"status": 504, "headers": {}, "body": ""}]:
+		var state: Dictionary = {"attempts": 0}
+		var http: InvoHttp = _make_http(func(_m: String, _u: String, _h: Dictionary,
+				_b: Variant) -> Dictionary:
+			state["attempts"] += 1
+			return answer)
+		var res: InvoResult = await InvoSandboxServer.new(http, "secret").purchase_item(
+				"once", "p@example.com", "P", "sword", "Sword", 1, "2.00", "2.00")
+		_check(not res.ok and http.max_retries > 0 and state["attempts"] == 1,
+				"item purchase sent once after %s" % str(answer.get("status", "no answer")))
+		http.queue_free()
 
 
 func _test_mock_insufficient_balance() -> void:

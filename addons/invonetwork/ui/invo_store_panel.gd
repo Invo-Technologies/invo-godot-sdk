@@ -286,7 +286,7 @@ func _purchase(item: Dictionary, sale: InvoPendingSale, buy: Button, warn: Label
 	var res: InvoResult = await server.purchase_item(sale.id, Invo.player_email,
 			Invo.player_name if not Invo.player_name.is_empty() else Invo.player_email,
 			sale.item, str(item.get("name", "")), sale.quantity, sale.price, _total(sale),
-			Invo.player_phone, str(item.get("description", "")), str(item.get("category", "")), false)
+			Invo.player_phone, str(item.get("description", "")), str(item.get("category", "")))
 	# Also when the sheet was closed meanwhile: the end is known now.
 	var end: InvoPendingSale.End = sale.settle(res)
 	if end == InvoPendingSale.End.SOLD:

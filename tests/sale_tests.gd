@@ -388,6 +388,8 @@ func _test_unreadable_production() -> void:
 
 
 func _test_store_without_answer() -> void:
+	_check(InvoPendingSale.hash_of(" P@Example.com ") == InvoPendingSale.hash_of("p@example.com")
+			and InvoPendingSale.hash_of("AbC") != InvoPendingSale.hash_of("abc"), "an email in any case is one player, two IDs are two")
 	# The plugin's own mock behaves the same.
 	InvoMock.reset()
 	Invo.enable_mock()

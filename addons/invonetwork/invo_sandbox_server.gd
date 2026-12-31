@@ -270,12 +270,13 @@ func get_order_details(order_id: String = "", transaction_id: String = "") -> In
 ## Grant the item off the item.purchased webhook, not just this response.
 ## Save the client_request_id BEFORE this call and use the same one until the end is
 ## known, also after a restart: InvoPendingSale does that. A new ID after a lost
-## answer can charge the player twice. retry = false sends once, without the
-## automatic repeats after a lost answer, a 429 or a 5xx.
+## answer can charge the player twice.
+## Sent once, never again by itself: if the first try never arrived, a repeat would be
+## the first charge, without a tap from the player.
 func purchase_item(client_request_id: String, player_email: String, player_name: String,
 		item_id: String, item_name: String, item_quantity: int, unit_price: Variant,
 		total_price: Variant, player_phone: String = "", item_description: String = "",
-		item_category: String = "", retry: bool = true) -> InvoResult:
+		item_category: String = "") -> InvoResult:
 	var required: Dictionary = {
 		"clientRequestId": client_request_id,
 		"playerEmail": player_email,
@@ -322,7 +323,7 @@ func purchase_item(client_request_id: String, player_email: String, player_name:
 	if not item_category.is_empty():
 		body["item_category"] = item_category
 	var res: InvoResult = await _http.post_json(
-			"/api/item-purchases/purchase-item", body, _auth, retry)
+			"/api/item-purchases/purchase-item", body, _auth, false)
 	if not res.ok:
 		return res
 	var raw: Dictionary = res.dict()
